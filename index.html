@@ -348,6 +348,17 @@
   .rank tr.mine td{background:rgba(var(--accent-rgb),.05)}
   .rank .chip{color:var(--amber-hi); border-color:rgba(var(--accent-rgb),.35)}
   .mempty{padding:30px 0; color:var(--dim); font-size:13px}
+  .hist{margin-top:22px; padding:14px 16px 12px; background:var(--ink2); border:1px solid var(--rule-soft); border-radius:var(--r)}
+  .hist .hstats{display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin:12px 0 10px}
+  .hist .hstats div{background:var(--ink3); border-radius:var(--r-sm); padding:8px 10px}
+  .hist .hstats .k{font-family:var(--mono); font-size:10px; color:var(--dim); letter-spacing:.08em}
+  .hist .hstats .v{font-family:var(--mono); font-size:16px; font-weight:600; margin-top:2px}
+  .hist svg{display:block; width:100%; height:230px}
+  .hist .hread{font-family:var(--mono); font-size:11.5px; color:var(--dim); min-height:18px; margin-top:6px}
+  .hist .hbar:hover{opacity:.75}
+  .mk .hbtn{margin-left:auto; font-size:10px; padding:1px 7px; border:1px solid var(--rule); border-radius:var(--r-sm);
+    background:none; color:var(--dim); cursor:pointer; letter-spacing:0; text-transform:none}
+  .mk .hbtn:hover{color:var(--amber-hi); border-color:var(--amber)}
   .heat{display:grid; grid-template-columns:repeat(auto-fill,minmax(118px,1fr)); gap:4px}
   .heat .ht{padding:11px 10px 10px; border-radius:var(--r-sm); background:var(--ink3); min-height:64px}
   .heat .ht .n{font-size:12.5px; color:var(--ivory); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
@@ -592,7 +603,7 @@ const store = {
 const K = { hold:'pf.holdings', cfg:'pf.config', hist:'pf.history' };
 
 // 改版時記得改這個。頁尾會顯示，用來確認線上跑的是哪一版。
-const BUILD = 'v48';
+const BUILD = 'v49';
 
 let holdings = store.get(K.hold, []);
 /** 台灣習慣紅漲綠跌，其他地區反過來。存過設定的話以存的為準。 */
@@ -1999,7 +2010,8 @@ if (!VIEWS.includes(view)) view = 'pf';
 const mk = {
   global: { data: null, err: '' },
   heat: { data: null, err: '', mkt: 'tse', open: null, members: null, mErr: '', mLoading: false },
-  inst: { data: null, err: '', date: '', mkt: 'twse', cat: 5, side: 'buy', etf: false },
+  inst: { data: null, err: '', date: '', mkt: 'twse', cat: 5, side: 'buy', etf: false,
+          hist: null, hcat: 'foreign', hn: 20, hidx: true },
   margin: { data: null, err: '', date: '', mkt: 'twse', side: 'finUp', etf: false },
   fut: { data: null, err: '', date: '' },
   disp: { data: null, err: '' },
@@ -2025,6 +2037,7 @@ function setView(v) {
     gTimer = setInterval(() => { if (!document.hidden) load(); }, 60 * 1000);
   } else if (v === 'inst' || v === 'margin') {
     if (!mk[v].data) loadMk(v); else renderMk(v);
+    if (v === 'inst' && !mk.inst.hist) loadInstHist();
   } else if (v === 'fut') {
     if (!mk.fut.data) loadFut(); else renderFut();
   } else if (v === 'disp') {
@@ -2313,6 +2326,85 @@ function renderDisp() {
     <div class="mbar" style="margin-top:14px"><span class="note">只列股票與 ETF，不含權證與可轉債。處置期間內改為人工管制撮合（約 5 或 20 分鐘撮合一次）。網頁約 17:00、21:50 更新。</span></div>`;
 }
 
+/* ── 三大法人歷史走勢（data/inst_hist.json，近 60 個交易日） ── */
+const H_CATS = [['foreign', '外資'], ['trust', '投信'], ['dealerSelf', '自營（自行）'], ['dealerHedge', '自營（避險）'], ['total', '合計']];
+
+async function loadInstHist() {
+  try {
+    const r = await fetch('data/inst_hist.json', { cache: 'no-store' });
+    mk.inst.hist = r.ok ? await r.json() : null;
+  } catch { mk.inst.hist = null; }
+  if (view === 'inst') renderMk('inst');
+}
+
+function histSeries() {
+  const st = mk.inst, h = st.hist;
+  if (!h?.days) return [];
+  return Object.keys(h.days).sort()
+    .map(d => ({ d, v: h.days[d]?.[st.mkt]?.[st.hcat]?.[2], idx: h.twii?.[d] }))
+    .filter(x => Number.isFinite(x.v))
+    .slice(-st.hn);
+}
+
+function histHtml() {
+  const st = mk.inst;
+  if (!st.hist) return '';
+  const pts = histSeries();
+  const segCat = H_CATS.map(([k, n]) => `<button data-act="hcat" data-v="${k}" aria-pressed="${st.hcat === k}">${n}</button>`).join('');
+  const segN = [20, 40, 60].map(n => `<button data-act="hn" data-v="${n}" aria-pressed="${st.hn === n}">${n} 日</button>`).join('');
+  const head = `<div class="mbar" style="margin-bottom:0">
+      <div class="seg small">${segCat}</div>
+      <div class="seg small">${segN}</div>
+      ${st.mkt === 'twse' ? `<label class="chk"><input type="checkbox" data-act="hidx" ${st.hidx ? 'checked' : ''}>加權指數線</label>` : ''}
+    </div>`;
+  if (pts.length < 2) return `<div class="hist">${head}<div class="mempty">歷史資料還在累積（排程每次回補幾天，約兩三天補齊 60 天）。</div></div>`;
+
+  const sum = pts.reduce((a, x) => a + x.v, 0);
+  const sign = Math.sign(pts[pts.length - 1].v);
+  let streak = 0;
+  for (let i = pts.length - 1; i >= 0 && Math.sign(pts[i].v) === sign && sign !== 0; i--) streak++;
+  const buys = pts.filter(x => x.v > 0).length, sells = pts.filter(x => x.v < 0).length;
+
+  const W = 800, H = 230, padL = 8, padR = 52, padT = 12, padB = 22;
+  const n = pts.length, bw = (W - padL - padR) / n;
+  const maxAbs = Math.max(...pts.map(x => Math.abs(x.v)), 1);
+  const y0 = padT + (H - padT - padB) / 2;
+  const sy = v => y0 - v / maxAbs * (H - padT - padB) / 2;
+  const bars = pts.map((x, i) => {
+    const y = sy(x.v), top = Math.min(y, y0), hgt = Math.max(1, Math.abs(y - y0));
+    const col = dirClass(x.v) === 'up' ? 'var(--up)' : 'var(--down)';
+    return `<rect class="hbar" data-i="${i}" x="${(padL + i * bw + bw * 0.15).toFixed(1)}" y="${top.toFixed(1)}" width="${(bw * 0.7).toFixed(1)}" height="${hgt.toFixed(1)}" fill="${col}"/>`;
+  }).join('');
+  let line = '';
+  const ix = pts.map(x => x.idx).filter(Number.isFinite);
+  if (st.mkt === 'twse' && st.hidx && ix.length > 1) {
+    const lo = Math.min(...ix), hi = Math.max(...ix);
+    const ly = v => padT + (1 - (v - lo) / ((hi - lo) || 1)) * (H - padT - padB);
+    const d = pts.map((x, i) => Number.isFinite(x.idx) ? `${(padL + i * bw + bw / 2).toFixed(1)},${ly(x.idx).toFixed(1)}` : null).filter(Boolean).join(' ');
+    line = `<polyline points="${d}" fill="none" stroke="#FACC15" stroke-width="1.6" vector-effect="non-scaling-stroke"/>
+      <text x="${W - padR + 6}" y="${padT + 8}" font-size="10" fill="#FACC15" font-family="var(--mono)">${nf0.format(hi)}</text>
+      <text x="${W - padR + 6}" y="${H - padB}" font-size="10" fill="#FACC15" font-family="var(--mono)">${nf0.format(lo)}</text>`;
+  }
+  const md = v => `${v.slice(4, 6)}/${v.slice(6)}`;
+  const xl = [0, Math.floor((n - 1) / 2), n - 1].map((i, k) =>
+    `<text x="${(padL + i * bw + bw / 2).toFixed(1)}" y="${H - 6}" font-size="10" fill="var(--dimmer)" font-family="var(--mono)" text-anchor="${['start', 'middle', 'end'][k]}">${md(pts[i].d)}</text>`).join('');
+  const yl = `<text x="${W - padR + 6}" y="${(y0 + 3).toFixed(1)}" font-size="10" fill="var(--dimmer)" font-family="var(--mono)">0</text>
+    <text x="${W - padR + 6}" y="${(padT + 22).toFixed(1)}" font-size="10" fill="var(--dimmer)" font-family="var(--mono)">${nf0.format(maxAbs / 1e8)} 億</text>`;
+  const name = H_CATS.find(c => c[0] === st.hcat)[1];
+  return `<div class="hist">${head}
+    <div class="hstats">
+      <div><div class="k">近 ${n} 日累計</div><div class="v ${dirClass(sum)}">${yi(sum)}</div></div>
+      <div><div class="k">連續</div><div class="v ${dirClass(sign)}">${sign > 0 ? '買超' : sign < 0 ? '賣超' : '—'} ${streak} 日</div></div>
+      <div><div class="k">買超／賣超天數</div><div class="v"><span class="${dirClass(1)}">${buys}</span> / <span class="${dirClass(-1)}">${sells}</span> 日</div></div>
+    </div>
+    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" data-hist="1">
+      <line x1="${padL}" y1="${y0}" x2="${W - padR}" y2="${y0}" stroke="var(--rule)" stroke-width="1" vector-effect="non-scaling-stroke"/>
+      ${bars}${line}${xl}${yl}
+    </svg>
+    <div class="hread" id="hread">${(st.mkt === 'twse' ? '上市' : '上櫃')}${name}每日買賣超（億元）。滑過長條看當天數字${st.mkt === 'twse' && st.hidx ? '，黃線是加權指數收盤' : ''}。</div>
+  </div>`;
+}
+
 /* ── 法人／融資 ── */
 async function loadMk(kind) {
   const st = mk[kind];
@@ -2384,7 +2476,7 @@ function instBody(part) {
   const s = part.sum || {};
   const dealer = s.dealerSelf && s.dealerHedge
     ? [s.dealerSelf[0] + s.dealerHedge[0], s.dealerSelf[1] + s.dealerHedge[1], s.dealerSelf[2] + s.dealerHedge[2]] : null;
-  const cell = (k, v) => `<div class="mk"><div class="k">${k}</div>
+  const cell = (k, v, hk) => `<div class="mk"><div class="k">${k}${hk ? `<button class="hbtn" data-act="hcat" data-v="${hk}">歷史</button>` : ''}</div>
     <div class="v ${dirClass(v?.[2])}">${v ? yi(v[2]) : '—'}</div>
     <div class="s2">${v ? '買 ' + yiPlain(v[0]) + '　賣 ' + yiPlain(v[1]) : ''}</div></div>`;
   const bars = [['外資', s.foreign], ['投信', s.trust], ['自營商自行', s.dealerSelf], ['自營商避險', s.dealerHedge]];
@@ -2406,8 +2498,9 @@ function instBody(part) {
     { h: cats.find(c => c[0] === st.cat)[1] + '（張）', v: r => r[st.cat], f: lotsFmt, color: true },
     ...cats.filter(c => c[0] !== st.cat).map(c => ({ h: c[1], v: r => r[c[0]], f: lotsFmt, color: true, hide: true })),
   ];
-  return `<div class="market">${cell('外資', s.foreign)}${cell('投信', s.trust)}${cell('自營商', dealer)}${cell('三大法人合計', s.total)}</div>
+  return `<div class="market">${cell('外資', s.foreign, 'foreign')}${cell('投信', s.trust, 'trust')}${cell('自營商', dealer, 'dealerSelf')}${cell('三大法人合計', s.total, 'total')}</div>
     ${barHtml}
+    ${histHtml()}
     <div class="mbar" style="margin-top:22px">
       <div class="seg small">${cats.map(([i, n]) => `<button data-act="cat" data-v="${i}" aria-pressed="${st.cat === i}">${n}</button>`).join('')}</div>
       <div class="seg small">
@@ -2463,14 +2556,27 @@ for (const kind of ['inst', 'margin']) {
     const b = e.target.closest('[data-act]'); if (!b || b.tagName === 'INPUT') return;
     const st = mk[kind], act = b.dataset.act;
     if (act === 'latest') { st.date = ''; loadMk(kind); return; }
+    if (act === 'hcat') {
+      st.hcat = b.dataset.v; renderMk(kind);
+      if (b.classList.contains('hbtn')) box.querySelector('.hist')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    if (act === 'hn') { st.hn = +b.dataset.v; renderMk(kind); return; }
     if (act === 'mkt') st.mkt = b.dataset.v;
     if (act === 'cat') st.cat = +b.dataset.v;
     if (act === 'side') st.side = b.dataset.v;
     renderMk(kind);
   });
+  box.addEventListener('mouseover', e => {
+    const r = e.target.closest('.hbar'); if (!r) return;
+    const x = histSeries()[+r.dataset.i]; if (!x) return;
+    const el = box.querySelector('#hread');
+    if (el) el.innerHTML = `${ymd(x.d)}　<b class="${dirClass(x.v)}">${yi(x.v)}</b>${Number.isFinite(x.idx) ? '　加權 ' + nf2.format(x.idx) : ''}`;
+  });
   box.addEventListener('change', e => {
     const t = e.target, st = mk[kind];
     if (t.dataset.act === 'etf') { st.etf = t.checked; renderMk(kind); }
+    if (t.dataset.act === 'hidx') { st.hidx = t.checked; renderMk(kind); }
     if (t.dataset.act === 'date' && t.value) { st.date = t.value.replace(/-/g, ''); loadMk(kind); }
   });
 }

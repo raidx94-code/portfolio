@@ -9,6 +9,7 @@
   data/margin/YYYYMMDD.json   融資融券：餘額（張、仟元）＋個股增減（張）
   data/futures/YYYYMMDD.json  期貨三大法人：台指期、小台、微台的交易與未平倉淨口數
   data/disposal.json          目前處置中／即將處置、最近的注意股（上市＋上櫃），每次執行都更新
+  data/inst_hist.json         近 60 個交易日的三大法人買賣金額（上市＋上櫃）與加權指數收盤，畫歷史走勢用
   data/latest.json            {"inst": "YYYYMMDD", "margin": "YYYYMMDD", "futures": "YYYYMMDD"}
 
 只用標準函式庫，GitHub Actions 與本機都能直接跑。證交所抓太兇會擋 IP，
@@ -303,6 +304,86 @@ def update_disposal(today):
     print(f"  disposal：處置 {len(out['disposal'])} 檔，注意 {len(out['notice'])} 檔（{out.get('noticeDate')}）")
 
 
+# ── 三大法人歷史（近 60 個交易日） ──
+HIST_DAYS = 60
+HIST_BACKFILL_PER_RUN = 6        # 每次最多回補幾天，避免一次打太多被證交所擋
+HIST_GAP = 6.0                   # 回補時請求間隔加長
+
+
+def twii_closes():
+    """Yahoo 加權指數日線 → {YYYYMMDD: 收盤}。失敗就回空的，不影響其他資料。"""
+    try:
+        req = urllib.request.Request("https://query1.finance.yahoo.com/v8/finance/chart/%5ETWII?interval=1d&range=6mo", headers=UA)
+        with urllib.request.urlopen(req, timeout=30) as r:
+            res = json.loads(r.read().decode("utf-8"))["chart"]["result"][0]
+        out = {}
+        for ts, c in zip(res["timestamp"], res["indicators"]["quote"][0]["close"]):
+            if c is not None:
+                out[datetime.fromtimestamp(ts, TPE).strftime("%Y%m%d")] = round(c, 2)
+        return out
+    except Exception as e:
+        print("  加權指數日線抓不到：", e)
+        return {}
+
+
+def update_inst_hist(today):
+    global GAP
+    path = ROOT / "inst_hist.json"
+    h = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    days = h.get("days", {})            # YYYYMMDD → {"twse": sum, "tpex": sum|None}
+    closed = set(h.get("closed", []))   # 查過、證交所說沒資料的日子（假日）
+
+    # 先收已經存在的每日檔，不必上網
+    for f in sorted((ROOT / "inst").glob("*.json")) if (ROOT / "inst").exists() else []:
+        j = json.loads(f.read_text(encoding="utf-8"))
+        if j.get("twse"):
+            days[f.stem] = {"twse": j["twse"]["sum"], "tpex": (j.get("tpex") or {}).get("sum")}
+
+    # 回補：從昨天往回找，湊滿 60 個交易日
+    want = []
+    count = sum(1 for x in days if x >= today.strftime("%Y%m%d"))
+    for d in weekdays_back(today - timedelta(days=1), 95):
+        if count >= HIST_DAYS:
+            break
+        if d in closed:
+            continue
+        if d not in days:
+            want.append(d)
+        count += 1
+    old_gap, GAP = GAP, HIST_GAP
+    try:
+        for d in want[:HIST_BACKFILL_PER_RUN]:
+            bfi = twse("fund/BFI82U", type="day", dayDate=d)
+            if bfi.get("stat") != "OK" or bfi.get("date") != d:
+                closed.add(d)
+                continue
+            entry = {"twse": inst_sum(bfi.get("data")), "tpex": None}
+            try:
+                t = tpex("insti/summary", type="Daily", date=slash(d))
+                st = (t.get("tables") or [{}])[0]
+                if t.get("date") == d and st.get("data"):
+                    entry["tpex"] = inst_sum([[r[0], r[1], r[2], r[3]] for r in st["data"]])
+            except Blocked as e:
+                print("  上櫃歷史略過：", e)
+            days[d] = entry
+            print(f"  inst_hist 回補 {d}")
+    finally:
+        GAP = old_gap
+
+    keep = sorted(days)[-HIST_DAYS:]
+    idx = twii_closes()
+    out = {
+        "ok": True, "at": int(time.time() * 1000),
+        "days": {d: days[d] for d in keep},
+        "closed": sorted(x for x in closed if x >= (keep[0] if keep else "")),
+        "twii": {d: idx[d] for d in keep if d in idx},
+    }
+    remaining = max(0, HIST_DAYS - len(keep))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    print(f"  inst_hist：{len(keep)} 天" + (f"（還差約 {remaining} 天，之後的排程會繼續回補）" if remaining else ""))
+
+
 FETCH = {"inst": fetch_inst, "margin": fetch_margin}
 
 
@@ -358,18 +439,18 @@ def prune(today):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--date", help="YYYYMMDD；不給就處理今天與前一個交易日")
-    ap.add_argument("--kind", choices=["inst", "margin", "futures", "disposal", "all"], default="all")
+    ap.add_argument("--kind", choices=["inst", "margin", "futures", "disposal", "hist", "all"], default="all")
     a = ap.parse_args()
     today = datetime.now(TPE).date()
     dates = [a.date] if a.date else weekdays_back(today, 2)
-    kinds = [*FETCH, "futures", "disposal"] if a.kind == "all" else [a.kind]
+    kinds = [*FETCH, "futures", "disposal", "hist"] if a.kind == "all" else [a.kind]
     failed = False
     for kind in kinds:
-        if kind == "disposal":
+        if kind in ("disposal", "hist"):
             try:
-                update_disposal(today)
+                (update_disposal if kind == "disposal" else update_inst_hist)(today)
             except Blocked as e:
-                print(f"  disposal：{e}")
+                print(f"  {kind}：{e}")
                 failed = True
             continue
         for d in dates:

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0B1324">
-<title>持倉損益</title>
+<title>儀表板</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Noto+Sans+TC:wght@400;500&family=Noto+Serif+TC:wght@600;700&display=swap" rel="stylesheet">
@@ -431,7 +431,7 @@
 <div class="wrap">
 
   <div class="topbar">
-    <div class="brand">持倉損益</div>
+    <div class="brand">儀表板</div>
     <div class="status"><span class="dot" id="dot"></span><span id="statusText">尚未連線</span></div>
     <div class="spacer"></div>
     <button class="btn ghost" id="soundBtn" title="音效">♪ 靜音</button>
@@ -650,7 +650,7 @@ const store = {
 const K = { hold:'pf.holdings', cfg:'pf.config', hist:'pf.history' };
 
 // 改版時記得改這個。頁尾會顯示，用來確認線上跑的是哪一版。
-const BUILD = 'v57';
+const BUILD = 'v58';
 
 let holdings = store.get(K.hold, []);
 /** 台灣習慣紅漲綠跌，其他地區反過來。存過設定的話以存的為準。 */

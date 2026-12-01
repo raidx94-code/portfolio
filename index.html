@@ -305,8 +305,48 @@
   /* 焦點框畫在內側，否則會被 overflow:hidden 裁成一條線 */
   .seg button:focus-visible{outline-offset:-3px}
 
+  /* ---------- 分頁 ---------- */
+  .tabs{display:flex; gap:0; margin-top:14px; border-bottom:1px solid var(--rule-soft); overflow-x:auto}
+  .tabs button{
+    background:none; border:0; color:var(--dim); padding:10px 16px 9px; font-size:13.5px;
+    border-bottom:2px solid transparent; white-space:nowrap;
+  }
+  .tabs button:hover{color:var(--ivory)}
+  .tabs button[aria-pressed="true"]{color:var(--ivory); border-bottom-color:var(--amber); font-weight:500}
+  .mview{margin-top:24px}
+  .mbar{display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:16px}
+  .mbar input[type=date]{width:auto; padding:6px 8px; font-size:12.5px}
+  .mbar .seg{flex:none}
+  .mbar .seg button{padding:6px 12px; font-size:12px; flex:none; white-space:nowrap}
+  .mbar .note{font-family:var(--mono); font-size:11px; color:var(--dimmer)}
+  .mbar label.chk{display:flex; gap:6px; align-items:center; font-size:12.5px; color:var(--dim); cursor:pointer}
+  .mbar label.chk input{width:auto}
+  .mgroup{margin:26px 0 8px; font-family:var(--mono); font-size:10.5px; letter-spacing:.16em; color:var(--amber)}
+  .mgroup:first-child{margin-top:0}
+  .mview .market{margin-top:0}
+  .mk .s2{font-family:var(--mono); font-size:10.5px; color:var(--dimmer); margin-top:4px}
+  .bars{margin:18px 0 6px; display:grid; gap:7px}
+  .bars .b{display:grid; grid-template-columns:96px 1fr 92px; gap:10px; align-items:center; font-size:12px}
+  .bars .b .t{color:var(--dim)}
+  .bars .b .track{position:relative; height:8px; background:var(--ink3); border-radius:1px}
+  .bars .b .fill{position:absolute; top:0; bottom:0; border-radius:1px}
+  .bars .b .n{font-family:var(--mono); text-align:right}
+  .rank{width:100%; border-collapse:collapse; font-size:13px; margin-top:6px}
+  .rank th{font-family:var(--mono); font-size:10px; letter-spacing:.1em; color:var(--dim); text-align:right; font-weight:400;
+    padding:7px 8px; border-bottom:1px solid var(--rule)}
+  .rank th:nth-child(-n+2){text-align:left}
+  .rank td{padding:7px 8px; border-bottom:1px solid var(--rule-soft); text-align:right; font-family:var(--mono); font-variant-numeric:tabular-nums}
+  .rank td:nth-child(-n+2){text-align:left}
+  .rank td.i{color:var(--dimmer); width:28px}
+  .rank td .nm{font-family:var(--sans); color:var(--ivory)}
+  .rank td .cd{color:var(--dimmer); font-size:11px; margin-left:6px}
+  .rank tr.mine td{background:#c9a2270a}
+  .rank .chip{color:var(--amber-hi); border-color:#c9a22755}
+  .mempty{padding:30px 0; color:var(--dim); font-size:13px}
+
   @media (max-width:620px){
     th.hide,td.hide{display:none}
+    .bars .b{grid-template-columns:70px 1fr 78px}
     .hgrid{grid-template-columns:74px 1fr 1fr 1fr 26px; gap:5px}
   }
   @media (prefers-reduced-motion:reduce){
@@ -326,8 +366,16 @@
     <button class="btn" id="settingsBtn">設定</button>
   </div>
 
+  <nav class="tabs" id="tabs">
+    <button data-v="pf" aria-pressed="true">持倉</button>
+    <button data-v="global" aria-pressed="false">行情</button>
+    <button data-v="inst" aria-pressed="false">法人</button>
+    <button data-v="margin" aria-pressed="false">融資</button>
+  </nav>
+
   <div id="errbox"></div>
 
+  <div id="view-pf">
   <section class="hero" id="hero">
     <div class="eyebrow">未實現損益 · 新台幣</div>
     <div class="hero-figure">
@@ -369,6 +417,11 @@
     台股報價來自證交所，美股與匯率來自 Yahoo Finance。持倉資料只存在這台瀏覽器裡。<br>
     <span id="build"></span>
   </footer>
+  </div>
+
+  <section class="mview" id="view-global" hidden></section>
+  <section class="mview" id="view-inst" hidden></section>
+  <section class="mview" id="view-margin" hidden></section>
 </div>
 
 <div class="scrim" id="scrim"></div>
@@ -514,7 +567,7 @@ const store = {
 const K = { hold:'pf.holdings', cfg:'pf.config', hist:'pf.history' };
 
 // 改版時記得改這個。頁尾會顯示，用來確認線上跑的是哪一版。
-const BUILD = 'v41';
+const BUILD = 'v42';
 
 let holdings = store.get(K.hold, []);
 /** 台灣習慣紅漲綠跌，其他地區反過來。存過設定的話以存的為準。 */
@@ -1703,7 +1756,11 @@ $('#scrim').onclick = closePanel;
 $('#saveBtn').onclick = save;
 $('#addRow').onclick = addRow;
 $('#sampleBtn').onclick = loadSample;
-$('#refreshBtn').onclick = refresh;
+$('#refreshBtn').onclick = () => {
+  if (view === 'global') loadGlobal();
+  else if (view === 'inst' || view === 'margin') loadMk(view);
+  else refresh();
+};
 
 $('#rangeSeg').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -1904,12 +1961,259 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 
+/* ---------- 市場分頁（行情、法人、融資） ---------- */
+// 資料都來自 Worker 的 /market/*。法人與融資一天只更新一次，Worker 存在 KV，
+// 這裡打開分頁才抓；行情分頁開著時每 60 秒更新一次。
+const VIEWS = ['pf', 'global', 'inst', 'margin'];
+let view = store.get('pf.view', 'pf');
+if (!VIEWS.includes(view)) view = 'pf';
+const mk = {
+  global: { data: null, err: '' },
+  inst: { data: null, err: '', date: '', mkt: 'twse', cat: 5, side: 'buy', etf: false },
+  margin: { data: null, err: '', date: '', mkt: 'twse', side: 'finUp', etf: false },
+};
+let gTimer = null;
+const mkBase = () => (cfg.url || '').replace(/\/+$/, '');
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const myCodes = () => new Set(holdings.filter(h => h.market !== 'us').map(h => String(h.code)));
+const ymd = s => s ? `${s.slice(0, 4)}/${s.slice(4, 6)}/${s.slice(6)}` : '';
+const yi = n => Number.isFinite(n) ? (n < 0 ? '−' : n > 0 ? '+' : '') + nf2.format(Math.abs(n) / 1e8) + ' 億' : '—';
+const yiPlain = n => Number.isFinite(n) ? nf2.format(n / 1e8) + ' 億' : '—';
+const lotsFmt = n => Number.isFinite(n) ? sgn(n) : '—';
+
+function setView(v) {
+  view = v;
+  store.set('pf.view', v);
+  for (const x of VIEWS) $('#view-' + x).hidden = x !== v;
+  $('#tabs').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === v)));
+  clearInterval(gTimer); gTimer = null;
+  if (v === 'global') {
+    loadGlobal();
+    gTimer = setInterval(() => { if (!document.hidden) loadGlobal(); }, 60 * 1000);
+  } else if (v === 'inst' || v === 'margin') {
+    if (!mk[v].data) loadMk(v); else renderMk(v);
+  }
+}
+
+$('#tabs').onclick = e => {
+  const b = e.target.closest('button'); if (b) setView(b.dataset.v);
+};
+
+async function mkFetch(path) {
+  if (!mkBase()) throw new Error('先到「設定」填報價來源網址');
+  const r = await fetch(mkBase() + path, { cache: 'no-store' });
+  const j = await r.json().catch(() => ({}));
+  if (!j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
+}
+
+/* ── 行情 ── */
+async function loadGlobal() {
+  const box = $('#view-global');
+  if (!mk.global.data) box.innerHTML = '<div class="mempty">載入國際指標…</div>';
+  try {
+    mk.global.data = await mkFetch('/market/global');
+    mk.global.err = '';
+  } catch (e) {
+    mk.global.err = e.message;
+  }
+  renderGlobal();
+}
+
+function renderGlobal() {
+  const box = $('#view-global');
+  const d = mk.global.data;
+  if (!d) { box.innerHTML = `<div class="mempty">抓不到國際指標：${esc(mk.global.err)}</div>`; return; }
+  const groups = [];
+  for (const it of d.items) {
+    let g = groups.find(x => x.g === it.g);
+    if (!g) groups.push(g = { g: it.g, items: [] });
+    g.items.push(it);
+  }
+  const fmt = (v, it) => {
+    if (v == null) return '—';
+    const dp = Math.abs(v) < 10 ? 3 : 2;
+    return new Intl.NumberFormat('zh-TW', { minimumFractionDigits: dp, maximumFractionDigits: dp }).format(v) + (it.unit || '');
+  };
+  box.innerHTML = groups.map(g => `
+    <div class="mgroup">${esc(g.g)}</div>
+    <div class="market">${g.items.map(it => {
+      const diff = it.price != null && it.prev ? it.price - it.prev : null;
+      const p = diff != null ? diff / it.prev * 100 : null;
+      const cls = dirClass(diff);
+      const t = fmtStamp(it.qts) || '';
+      return `<div class="mk">
+        <div class="k">${esc(it.name)}<span class="tag">${esc(t)}</span></div>
+        <div class="v ${cls}">${fmt(it.price, it)}</div>
+        <div class="d ${cls}">${diff == null ? '—' : sgn2(diff) + '　' + pct(p)}</div>
+        ${miniSpark(it, cls)}
+      </div>`;
+    }).join('')}</div>`).join('') +
+    `<div class="mbar" style="margin-top:14px"><span class="note">更新於 ${fmtStamp(d.ts) || ''}${mk.global.err ? '　·　上次更新失敗：' + esc(mk.global.err) : ''}${d.errors?.length ? '　·　' + esc(d.errors.length + ' 項抓不到') : ''}
+    　·　台股指數來自證交所，台指期來自期交所，其他來自 Yahoo（多為延遲報價）</span></div>`;
+}
+
+/* ── 法人／融資 ── */
+async function loadMk(kind) {
+  const st = mk[kind];
+  st.loading = true;
+  renderMk(kind);
+  try {
+    st.data = await mkFetch(`/market/${kind}` + (st.date ? `?date=${st.date}` : ''));
+    st.err = '';
+  } catch (e) {
+    st.data = null;
+    st.err = e.message;
+  }
+  st.loading = false;
+  renderMk(kind);
+}
+
+function mkBar(kind) {
+  const st = mk[kind];
+  const d = st.data;
+  const dateVal = st.date ? ymd(st.date).replace(/\//g, '-') : (d?.date ? ymd(d.date).replace(/\//g, '-') : '');
+  return `<div class="mbar">
+    <input type="date" data-act="date" value="${dateVal}">
+    <button class="btn" data-act="latest">最新</button>
+    <div class="seg small">
+      <button data-act="mkt" data-v="twse" aria-pressed="${st.mkt === 'twse'}">上市</button>
+      <button data-act="mkt" data-v="tpex" aria-pressed="${st.mkt === 'tpex'}">上櫃</button>
+    </div>
+    <span class="note">${st.loading ? '載入中…' : d ? '資料日 ' + ymd(d.date) : ''}</span>
+  </div>`;
+}
+
+function renderMk(kind) {
+  const box = $('#view-' + kind);
+  const st = mk[kind];
+  let body;
+  if (!st.data) {
+    body = `<div class="mempty">${st.loading ? '載入中…' : '沒有資料：' + esc(st.err)}</div>`;
+  } else {
+    const part = st.data[st.mkt];
+    body = part
+      ? (kind === 'inst' ? instBody(part) : marginBody(part))
+      : `<div class="mempty">${st.mkt === 'tpex' ? '上櫃' : '上市'}這天的資料還沒公布（上櫃通常比上市晚一些）。</div>`;
+  }
+  box.innerHTML = mkBar(kind) + body;
+}
+
+function rankTable(rows, cols) {
+  const mine = myCodes();
+  if (!rows.length) return '<div class="mempty">沒有符合的股票</div>';
+  return `<table class="rank"><thead><tr><th>#</th><th>股票</th>${cols.map(c => `<th class="${c.hide ? 'hide' : ''}">${c.h}</th>`).join('')}</tr></thead><tbody>
+    ${rows.map((r, i) => `<tr class="${mine.has(r[0]) ? 'mine' : ''}"><td class="i">${i + 1}</td>
+      <td><span class="nm">${esc(r[1])}</span><span class="cd">${esc(r[0])}</span>${mine.has(r[0]) ? '<span class="chip">持有</span>' : ''}</td>
+      ${cols.map(c => { const v = c.v(r); return `<td class="${c.hide ? 'hide ' : ''}${c.color ? dirClass(v) : ''}">${c.f(v)}</td>`; }).join('')}</tr>`).join('')}
+  </tbody></table>`;
+}
+
+const isEtf = code => /^0/.test(code);
+
+function instBody(part) {
+  const st = mk.inst;
+  const s = part.sum || {};
+  const dealer = s.dealerSelf && s.dealerHedge
+    ? [s.dealerSelf[0] + s.dealerHedge[0], s.dealerSelf[1] + s.dealerHedge[1], s.dealerSelf[2] + s.dealerHedge[2]] : null;
+  const cell = (k, v) => `<div class="mk"><div class="k">${k}</div>
+    <div class="v ${dirClass(v?.[2])}">${v ? yi(v[2]) : '—'}</div>
+    <div class="s2">${v ? '買 ' + yiPlain(v[0]) + '　賣 ' + yiPlain(v[1]) : ''}</div></div>`;
+  const bars = [['外資', s.foreign], ['投信', s.trust], ['自營商自行', s.dealerSelf], ['自營商避險', s.dealerHedge]];
+  const max = Math.max(1, ...bars.map(([, v]) => Math.abs(v?.[2] || 0)));
+  const barHtml = `<div class="bars">${bars.map(([k, v]) => {
+    const n = v?.[2] || 0, w = Math.abs(n) / max * 100;
+    const col = dirClass(n) === 'up' ? 'var(--up)' : dirClass(n) === 'down' ? 'var(--down)' : 'var(--dimmer)';
+    return `<div class="b"><span class="t">${k}</span><span class="track"><span class="fill" style="left:0;width:${w.toFixed(1)}%;background:${col}"></span></span><span class="n ${dirClass(n)}">${yi(n)}</span></div>`;
+  }).join('')}</div>`;
+
+  const cats = [[5, '三大法人'], [2, '外資'], [3, '投信'], [4, '自營商']];
+  const sign = st.side === 'buy' ? 1 : -1;
+  const rows = (part.rows || [])
+    .filter(r => st.etf || !isEtf(r[0]))
+    .filter(r => r[st.cat] * sign > 0)
+    .sort((a, b) => (b[st.cat] - a[st.cat]) * sign)
+    .slice(0, 30);
+  const cols = [
+    { h: cats.find(c => c[0] === st.cat)[1] + '（張）', v: r => r[st.cat], f: lotsFmt, color: true },
+    ...cats.filter(c => c[0] !== st.cat).map(c => ({ h: c[1], v: r => r[c[0]], f: lotsFmt, color: true, hide: true })),
+  ];
+  return `<div class="market">${cell('外資', s.foreign)}${cell('投信', s.trust)}${cell('自營商', dealer)}${cell('三大法人合計', s.total)}</div>
+    ${barHtml}
+    <div class="mbar" style="margin-top:22px">
+      <div class="seg small">${cats.map(([i, n]) => `<button data-act="cat" data-v="${i}" aria-pressed="${st.cat === i}">${n}</button>`).join('')}</div>
+      <div class="seg small">
+        <button data-act="side" data-v="buy" aria-pressed="${st.side === 'buy'}">買超</button>
+        <button data-act="side" data-v="sell" aria-pressed="${st.side === 'sell'}">賣超</button>
+      </div>
+      <label class="chk"><input type="checkbox" data-act="etf" ${st.etf ? 'checked' : ''}>含 ETF</label>
+      <span class="note">前 30 名，單位：張</span>
+    </div>
+    ${rankTable(rows, cols)}`;
+}
+
+function marginBody(part) {
+  const st = mk.margin;
+  const s = part.sum || {};
+  const pairCell = (k, p, fmtV, fmtD) => {
+    const dlt = p ? p[1] - p[0] : null;
+    return `<div class="mk"><div class="k">${k}</div>
+      <div class="v">${p ? fmtV(p[1]) : '—'}</div>
+      <div class="d ${dirClass(dlt)}">${p ? '較前日 ' + fmtD(dlt) : ''}</div></div>`;
+  };
+  const amt = v => nf2.format(v / 1e5) + ' 億';                  // 仟元 → 億
+  const amtD = v => (v < 0 ? '−' : v > 0 ? '+' : '') + nf2.format(Math.abs(v) / 1e5) + ' 億';
+  const sides = [['finUp', '融資增加', 3, 1], ['finDown', '融資減少', 3, -1], ['shortUp', '融券增加', 5, 1], ['shortDown', '融券減少', 5, -1]];
+  const [, , col, sign] = sides.find(x => x[0] === st.side);
+  const rows = (part.rows || [])
+    .filter(r => st.etf || !isEtf(r[0]))
+    .filter(r => r[col] * sign > 0)
+    .sort((a, b) => (b[col] - a[col]) * sign)
+    .slice(0, 30);
+  const fin = col === 3;
+  const cols = [
+    { h: (fin ? '融資' : '融券') + '增減（張）', v: r => r[col], f: lotsFmt, color: true },
+    { h: (fin ? '融資' : '融券') + '餘額', v: r => r[col - 1], f: v => Number.isFinite(v) ? nf0.format(v) : '—' },
+    ...(fin && st.mkt === 'tpex' ? [{ h: '使用率', v: r => r[6], f: v => Number.isFinite(v) ? nf2.format(v) + '%' : '—', hide: true }] : []),
+  ];
+  return `<div class="market">
+      ${pairCell('融資餘額', s.finAmt, amt, amtD)}
+      ${pairCell('融資張數', s.finLots, v => nf0.format(v), lotsFmt)}
+      ${pairCell('融券張數', s.shortLots, v => nf0.format(v), lotsFmt)}
+    </div>
+    <div class="mbar" style="margin-top:22px">
+      <div class="seg small">${sides.map(([k, n]) => `<button data-act="side" data-v="${k}" aria-pressed="${st.side === k}">${n}</button>`).join('')}</div>
+      <label class="chk"><input type="checkbox" data-act="etf" ${st.etf ? 'checked' : ''}>含 ETF</label>
+      <span class="note">前 30 名，單位：張。融資約 21:30 公布</span>
+    </div>
+    ${rankTable(rows, cols)}`;
+}
+
+for (const kind of ['inst', 'margin']) {
+  const box = $('#view-' + kind);
+  box.addEventListener('click', e => {
+    const b = e.target.closest('[data-act]'); if (!b || b.tagName === 'INPUT') return;
+    const st = mk[kind], act = b.dataset.act;
+    if (act === 'latest') { st.date = ''; loadMk(kind); return; }
+    if (act === 'mkt') st.mkt = b.dataset.v;
+    if (act === 'cat') st.cat = +b.dataset.v;
+    if (act === 'side') st.side = b.dataset.v;
+    renderMk(kind);
+  });
+  box.addEventListener('change', e => {
+    const t = e.target, st = mk[kind];
+    if (t.dataset.act === 'etf') { st.etf = t.checked; renderMk(kind); }
+    if (t.dataset.act === 'date' && t.value) { st.date = t.value.replace(/-/g, ''); loadMk(kind); }
+  });
+}
+
 /* ---------- 啟動 ---------- */
 $('#build').textContent = '建置 ' + BUILD;
 $('#rangeSeg').querySelectorAll('button').forEach(x =>
   x.setAttribute('aria-pressed', String(x.dataset.v === cfg.range)));
 paintSound();
 render();
+setView(view);
 const fromLink = loadFromHash();
 schedule();
 (async () => {

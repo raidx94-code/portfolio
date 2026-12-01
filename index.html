@@ -650,7 +650,7 @@ const store = {
 const K = { hold:'pf.holdings', cfg:'pf.config', hist:'pf.history' };
 
 // 改版時記得改這個。頁尾會顯示，用來確認線上跑的是哪一版。
-const BUILD = 'v55';
+const BUILD = 'v56';
 
 let holdings = store.get(K.hold, []);
 /** 台灣習慣紅漲綠跌，其他地區反過來。存過設定的話以存的為準。 */
@@ -2569,9 +2569,10 @@ function cmtList(list) {
 
 /** 閒聊留言裡被提到的股票：次數，以及提到它的推文偏多／偏空各幾則 */
 function stockHeat(c, bullCol, bearCol) {
-  const list = c.stocks || [];
-  if (!list.length) return '';
   const mine = myCodes();
+  // 次數相同時持股排前面
+  const list = (c.stocks || []).slice().sort((a, b) => b.n - a.n || mine.has(b.code) - mine.has(a.code));
+  if (!list.length) return '';
   const max = Math.max(1, ...list.map(x => x.n));
   return `<div class="mgroup" style="margin-top:18px">📈 留言提到的股票　·　前 ${list.length} 名</div>
     <div class="tbars stockbars">${list.map((x, i) => { const k = 's:' + x.code; return `<div class="b${mk.ptt.open === k ? ' open' : ''}" data-k="${esc(k)}">

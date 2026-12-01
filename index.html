@@ -635,7 +635,7 @@ const store = {
 const K = { hold:'pf.holdings', cfg:'pf.config', hist:'pf.history' };
 
 // 改版時記得改這個。頁尾會顯示，用來確認線上跑的是哪一版。
-const BUILD = 'v52';
+const BUILD = 'v53';
 
 let holdings = store.get(K.hold, []);
 /** 台灣習慣紅漲綠跌，其他地區反過來。存過設定的話以存的為準。 */
@@ -2541,7 +2541,9 @@ async function loadPtt() {
 function renderPtt() {
   const st = mk.ptt, d = st.data, box = $('#view-ptt');
   if (!d) { box.innerHTML = `<div class="mempty">抓不到 PTT：${esc(st.err)}</div>`; return; }
-  const hot = (d.hot || []).length ? `<div class="ptt-list">${d.hot.map(a =>
+  // 只留顯示「爆」的文章，排除每天固定的閒聊串與統計表（閒聊串在下面分析）
+  const viral = (d.hot || []).filter(a => a.pushText === '爆' && !/盤[中後]閒聊|三大法人買賣金額統計表|信用交易統計/.test(a.title));
+  const hot = viral.length ? `<div class="ptt-list">${viral.map(a =>
     `<a href="${esc(a.url)}" target="_blank" rel="noopener"><span class="pn hot">${esc(a.pushText || '')}</span><span>${esc(a.title)}</span><span class="dt">${esc(a.date)} ↗</span></a>`).join('')}</div>`
     : '<div class="mempty">最近沒有爆文</div>';
 

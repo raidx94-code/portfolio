@@ -216,6 +216,7 @@ def update_latest():
         files = sorted((ROOT / kind).glob("*.json")) if (ROOT / kind).exists() else []
         if files:
             latest[kind] = files[-1].stem
+    ROOT.mkdir(parents=True, exist_ok=True)
     (ROOT / "latest.json").write_text(json.dumps(latest), encoding="utf-8")
     return latest
 

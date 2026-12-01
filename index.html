@@ -650,7 +650,7 @@ const store = {
 const K = { hold:'pf.holdings', cfg:'pf.config', hist:'pf.history' };
 
 // 改版時記得改這個。頁尾會顯示，用來確認線上跑的是哪一版。
-const BUILD = 'v56';
+const BUILD = 'v57';
 
 let holdings = store.get(K.hold, []);
 /** 台灣習慣紅漲綠跌，其他地區反過來。存過設定的話以存的為準。 */
@@ -2066,7 +2066,7 @@ const mk = {
   fut: { data: null, err: '', date: '' },
   disp: { data: null, err: '' },
   cal: { data: null, err: '', mine: false, ex: true, conf: true },
-  ptt: { data: null, err: '', open: '' },
+  ptt: { data: null, err: '', open: '', src: 'all' },
 };
 let gTimer = null;
 const mkBase = () => (cfg.url || '').replace(/\/+$/, '');
@@ -2528,6 +2528,8 @@ function renderCal() {
 }
 
 $('#view-ptt').addEventListener('click', e => {
+  const sb = e.target.closest('[data-act=psrc]');
+  if (sb) { if (mk.ptt.src !== sb.dataset.v) { mk.ptt.src = sb.dataset.v; mk.ptt.open = ''; loadPtt(); } return; }
   const r = e.target.closest('.b[data-k]'); if (!r) return;
   mk.ptt.open = mk.ptt.open === r.dataset.k ? '' : r.dataset.k;
   renderPtt();
@@ -2553,7 +2555,7 @@ async function loadPtt() {
     const fromQuotes = (lastD?.rows?.tw || []).map(r => (quotes?.tw?.[r.code]?.name || '').trim());
     const names = [...new Set([...fromQuotes, ...holdings.filter(h => h.market !== 'us').map(h => (h.name || '').trim())])]
       .filter(n => n.length >= 2 && !/^[A-Za-z]+$/.test(n));
-    st.data = await mkFetch('/market/ptt' + (names.length ? '?w=' + encodeURIComponent(names.join(',')) : ''));
+    st.data = await mkFetch('/market/ptt?src=' + st.src + (names.length ? '&w=' + encodeURIComponent(names.join(',')) : ''));
     st.err = '';
   } catch (e) { st.err = e.message; }
   renderPtt();
@@ -2604,7 +2606,8 @@ function renderPtt() {
     const rows = c.groups || [];
     const max = Math.max(1, ...rows.map(r => r.n));
     const barCol = t => t === 'bull' ? bullCol : t === 'bear' ? bearCol : t === 'mine' ? '#ca8a04' : 'var(--amber)';
-    chatHtml = `<div style="font-size:13.5px"><a href="${esc(c.url)}" target="_blank" rel="noopener" style="color:var(--amber-hi)">${esc(c.title)} ↗</a></div>
+    chatHtml = `<div style="font-size:13.5px">${esc(c.title)}　${(c.sources || [{ title: c.title, url: c.url }]).map(x =>
+        `<a href="${esc(x.url)}" target="_blank" rel="noopener" style="color:var(--amber-hi);font-size:12px;margin-right:8px">${/盤中/.test(x.title) ? '盤中原文' : /盤後/.test(x.title) ? '盤後原文' : '原文'} ↗</a>`).join('')}</div>
       <div class="mbar" style="margin:4px 0 0"><span class="note">已統計 ${nf0.format(c.total)} 則推文（推 ${c.push}　噓 ${c.boo}　→ ${c.arrow}）</span></div>
       <div class="mbar" style="margin:10px 0 0; justify-content:space-between">
         <span style="font-size:12.5px;color:${bullCol}">● 偏多頭 ${c.bull} 次（${bp.toFixed(0)}%）</span>
@@ -2618,9 +2621,11 @@ function renderPtt() {
   }
   box.innerHTML = `<div class="ptt-grid">
       <div class="ptt-card"><h3>🔥 最新爆文（推文 100 以上）</h3>${hot}</div>
-      <div class="ptt-card"><h3>💬 鄉民留言分析</h3>${chatHtml}</div>
+      <div class="ptt-card"><div class="mbar" style="justify-content:space-between;margin-bottom:10px"><h3 style="margin:0">💬 鄉民留言分析</h3>
+        <div class="seg small">${[['all', '合併'], ['day', '盤中'], ['after', '盤後']].map(([v, n]) =>
+          `<button data-act="psrc" data-v="${v}" aria-pressed="${st.src === v}">${n}</button>`).join('')}</div></div>${chatHtml}</div>
     </div>
-    <div class="mbar" style="margin-top:14px"><span class="note">更新於 ${fmtStamp(d.ts) || ''}${st.err ? '　·　上次更新失敗：' + esc(st.err) : ''}　·　分析最近一天的盤後閒聊（沒有就用盤中），用推文裡的關鍵字粗估多空，只供參考。</span></div>`;
+    <div class="mbar" style="margin-top:14px"><span class="note">更新於 ${fmtStamp(d.ts) || ''}${st.err ? '　·　上次更新失敗：' + esc(st.err) : ''}　·　分析最近一天的閒聊串（預設盤中＋盤後合併），用推文裡的關鍵字粗估多空，只供參考。</span></div>`;
 }
 
 /* ── 法人／融資 ── */

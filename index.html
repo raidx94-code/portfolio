@@ -343,6 +343,13 @@
   .rank tr.mine td{background:#c9a2270a}
   .rank .chip{color:var(--amber-hi); border-color:#c9a22755}
   .mempty{padding:30px 0; color:var(--dim); font-size:13px}
+  .heat{display:grid; grid-template-columns:repeat(auto-fill,minmax(118px,1fr)); gap:4px}
+  .heat .ht{padding:11px 10px 10px; border-radius:2px; background:var(--ink3); min-height:64px}
+  .heat .ht .n{font-size:12.5px; color:var(--ivory); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .heat .ht .p{font-family:var(--mono); font-size:15px; font-weight:600; margin-top:4px; color:var(--ivory)}
+  .heat .ht .x{font-family:var(--mono); font-size:10px; color:#e9e4d8a0; margin-top:1px}
+  .heatlegend{display:flex; gap:3px; align-items:center; font-family:var(--mono); font-size:10px; color:var(--dimmer)}
+  .heatlegend i{display:inline-block; width:16px; height:9px; border-radius:1px}
 
   @media (max-width:620px){
     th.hide,td.hide{display:none}
@@ -369,6 +376,7 @@
   <nav class="tabs" id="tabs">
     <button data-v="pf" aria-pressed="true">持倉</button>
     <button data-v="global" aria-pressed="false">行情</button>
+    <button data-v="heat" aria-pressed="false">熱力圖</button>
     <button data-v="inst" aria-pressed="false">法人</button>
     <button data-v="margin" aria-pressed="false">融資</button>
   </nav>
@@ -420,6 +428,7 @@
   </div>
 
   <section class="mview" id="view-global" hidden></section>
+  <section class="mview" id="view-heat" hidden></section>
   <section class="mview" id="view-inst" hidden></section>
   <section class="mview" id="view-margin" hidden></section>
 </div>
@@ -567,7 +576,7 @@ const store = {
 const K = { hold:'pf.holdings', cfg:'pf.config', hist:'pf.history' };
 
 // 改版時記得改這個。頁尾會顯示，用來確認線上跑的是哪一版。
-const BUILD = 'v43';
+const BUILD = 'v44';
 
 let holdings = store.get(K.hold, []);
 /** 台灣習慣紅漲綠跌，其他地區反過來。存過設定的話以存的為準。 */
@@ -1758,6 +1767,7 @@ $('#addRow').onclick = addRow;
 $('#sampleBtn').onclick = loadSample;
 $('#refreshBtn').onclick = () => {
   if (view === 'global') loadGlobal();
+  else if (view === 'heat') loadHeat();
   else if (view === 'inst' || view === 'margin') loadMk(view);
   else refresh();
 };
@@ -1965,11 +1975,12 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) refr
 // 行情來自 Worker 的 /market/global，開著時每 60 秒更新。
 // 法人與融資是 repo 裡的 data/*.json：證交所會擋 Cloudflare，
 // 改由 GitHub Actions（scripts/fetch_market.py）每天抓好存進來，網頁直接讀同網域的檔案。
-const VIEWS = ['pf', 'global', 'inst', 'margin'];
+const VIEWS = ['pf', 'global', 'heat', 'inst', 'margin'];
 let view = store.get('pf.view', 'pf');
 if (!VIEWS.includes(view)) view = 'pf';
 const mk = {
   global: { data: null, err: '' },
+  heat: { data: null, err: '', mkt: 'tse' },
   inst: { data: null, err: '', date: '', mkt: 'twse', cat: 5, side: 'buy', etf: false },
   margin: { data: null, err: '', date: '', mkt: 'twse', side: 'finUp', etf: false },
 };
@@ -1988,9 +1999,10 @@ function setView(v) {
   for (const x of VIEWS) $('#view-' + x).hidden = x !== v;
   $('#tabs').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === v)));
   clearInterval(gTimer); gTimer = null;
-  if (v === 'global') {
-    loadGlobal();
-    gTimer = setInterval(() => { if (!document.hidden) loadGlobal(); }, 60 * 1000);
+  if (v === 'global' || v === 'heat') {
+    const load = v === 'global' ? loadGlobal : loadHeat;
+    load();
+    gTimer = setInterval(() => { if (!document.hidden) load(); }, 60 * 1000);
   } else if (v === 'inst' || v === 'margin') {
     if (!mk[v].data) loadMk(v); else renderMk(v);
   }
@@ -2054,6 +2066,62 @@ function renderGlobal() {
     `<div class="mbar" style="margin-top:14px"><span class="note">更新於 ${fmtStamp(d.ts) || ''}${mk.global.err ? '　·　上次更新失敗：' + esc(mk.global.err) : ''}${d.errors?.length ? '　·　' + esc(d.errors.length + ' 項抓不到') : ''}
     　·　台股指數來自證交所，其他來自 Yahoo（多為延遲報價）</span></div>`;
 }
+
+/* ── 熱力圖 ── */
+async function loadHeat() {
+  const st = mk.heat;
+  if (!st.data) $('#view-heat').innerHTML = '<div class="mempty">載入類股…</div>';
+  try {
+    st.data = await mkFetch('/market/sectors');
+    st.err = '';
+  } catch (e) {
+    st.err = e.message;
+  }
+  renderHeat();
+}
+
+/** 漲跌幅 → 底色。顏色跟著「紅漲綠跌」設定走，幅度越大越深，±3% 封頂。 */
+function heatColor(p) {
+  if (!Number.isFinite(p) || Math.abs(p) < 0.005) return 'var(--ink3)';
+  const cls = dirClass(p);
+  const a = (0.18 + Math.min(Math.abs(p), 3) / 3 * 0.72).toFixed(2);
+  return cls === 'up' ? `rgba(226,69,59,${a})` : `rgba(47,191,113,${a})`;
+}
+
+function renderHeat() {
+  const box = $('#view-heat');
+  const st = mk.heat;
+  const d = st.data;
+  if (!d) { box.innerHTML = `<div class="mempty">抓不到類股資料：${esc(st.err)}</div>`; return; }
+  const list = (d[st.mkt] || [])
+    .filter(x => x.price != null && x.prev)
+    .map(x => ({ ...x, p: (x.price - x.prev) / x.prev * 100 }))
+    .sort((a, b) => b.p - a.p);
+  const up = list.filter(x => x.p > 0).length, down = list.filter(x => x.p < 0).length;
+  const legend = [-3, -2, -1, 0, 1, 2, 3].map(v => `<i style="background:${heatColor(v)}"></i>`).join('');
+  box.innerHTML = `<div class="mbar">
+      <div class="seg small">
+        <button data-act="hm" data-v="tse" aria-pressed="${st.mkt === 'tse'}">上市類股</button>
+        <button data-act="hm" data-v="otc" aria-pressed="${st.mkt === 'otc'}">上櫃類股</button>
+        <button data-act="hm" data-v="us" aria-pressed="${st.mkt === 'us'}">美股類股</button>
+      </div>
+      <span class="note">上漲 ${up}　下跌 ${down}　·　依漲跌幅排序</span>
+      <span class="heatlegend">−3%${legend}+3%</span>
+    </div>
+    ${list.length ? `<div class="heat">${list.map(x => `<div class="ht" style="background:${heatColor(x.p)}">
+        <div class="n">${esc(x.name)}</div>
+        <div class="p">${pct(x.p)}</div>
+        <div class="x">${st.mkt === 'us' ? esc(x.id) : nf2.format(x.price)}</div>
+      </div>`).join('')}</div>` : '<div class="mempty">目前沒有報價</div>'}
+    <div class="mbar" style="margin-top:14px"><span class="note">更新於 ${fmtStamp(d.ts) || ''}${st.err ? '　·　上次更新失敗：' + esc(st.err) : ''}
+      　·　${st.mkt === 'us' ? '美股用 SPDR 產業 ETF 代表各類股（Yahoo，延遲報價）' : '證交所類股指數，盤中即時'}</span></div>`;
+}
+
+$('#view-heat').addEventListener('click', e => {
+  const b = e.target.closest('[data-act=hm]'); if (!b) return;
+  mk.heat.mkt = b.dataset.v;
+  renderHeat();
+});
 
 /* ── 法人／融資 ── */
 async function loadMk(kind) {

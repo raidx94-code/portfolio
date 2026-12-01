@@ -5,6 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0E1116">
 <title>持倉損益</title>
+<script>
+  // 配色只存在這台裝置。預設海軍藍；設定裡可切回經典黑金。
+  (function () {
+    var t = 'navy';
+    try { t = JSON.parse(localStorage.getItem('pf.theme')) || 'navy'; } catch (e) {}
+    document.documentElement.dataset.theme = t;
+  })();
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Noto+Sans+TC:wght@400;500&family=Noto+Serif+TC:wght@600;700&display=swap" rel="stylesheet">
@@ -20,7 +28,27 @@
     --sans:'Noto Sans TC',system-ui,sans-serif;
     --serif:'Noto Serif TC',serif;
     --pad:clamp(14px,3vw,28px);
+    /* 給半透明用的 RGB 三元組，和上面的實色對應 */
+    --up-rgb:226,69,59; --down-rgb:47,191,113; --accent-rgb:201,162,39;
+    --on-accent:#141008; --hover:#ffffff08; --scrim:#06080bcc; --tile-sub:#e9e4d8a0;
+    --r:3px; --r-sm:2px;
   }
+  /* 海軍藍：參考常見的深藍看盤配色，底色帶藍、卡片分層更明顯、圓角加大、強調色改天藍 */
+  html[data-theme="navy"]{
+    --ink:#0B1324; --ink2:#121D33; --ink3:#1A2742;
+    --rule:#2B3A5A; --rule-soft:#1F2C48;
+    --ivory:#E6ECF5; --dim:#95A5BF; --dimmer:#62728F;
+    --amber:#38BDF8; --amber-hi:#7DD3FC;
+    --up:#EF4444; --up-hi:#F87171;
+    --down:#22C55E; --down-hi:#4ADE80;
+    --up-rgb:239,68,68; --down-rgb:34,197,94; --accent-rgb:56,189,248;
+    --on-accent:#03263A; --hover:#38bdf810; --scrim:#050a16cc; --tile-sub:#e6ecf5b0;
+    --r:8px; --r-sm:6px;
+  }
+  html[data-theme="navy"] .mk,html[data-theme="navy"] .card{box-shadow:0 1px 0 #ffffff06 inset}
+  html[data-theme="navy"] .market{gap:8px; background:transparent; border:0; overflow:visible}
+  html[data-theme="navy"] .market .mk{border:1px solid var(--rule-soft); border-radius:var(--r)}
+  html[data-theme="navy"] .tabs button[aria-pressed="true"]{color:var(--amber-hi)}
   *{box-sizing:border-box}
   html,body{margin:0}
   body{
@@ -43,11 +71,11 @@
 
   .btn{
     background:transparent; border:1px solid var(--rule); color:var(--ivory);
-    border-radius:2px; padding:7px 13px; font-size:13px;
+    border-radius:var(--r-sm); padding:7px 13px; font-size:13px;
     transition:border-color .15s, background .15s;
   }
-  .btn:hover{border-color:var(--amber); background:#ffffff08}
-  .btn.solid{background:var(--amber); border-color:var(--amber); color:#141008; font-weight:500}
+  .btn:hover{border-color:var(--amber); background:var(--hover)}
+  .btn.solid{background:var(--amber); border-color:var(--amber); color:var(--on-accent); font-weight:500}
   .btn.solid:hover{background:var(--amber-hi); border-color:var(--amber-hi)}
   .btn.ghost{border-color:transparent; color:var(--dim); padding:7px 9px}
   .btn.ghost:hover{color:var(--ivory)}
@@ -61,9 +89,9 @@
   .brand{font-family:var(--serif); font-weight:700; font-size:15px; letter-spacing:.06em}
   .status{display:flex; align-items:center; gap:7px; font-family:var(--mono); font-size:11.5px; color:var(--dim)}
   .dot{width:6px;height:6px;border-radius:50%;background:var(--dimmer);flex:none}
-  .dot.live{background:var(--down-hi); box-shadow:0 0 0 3px #2fbf7122}
-  .dot.warn{background:var(--amber-hi); box-shadow:0 0 0 3px #c9a22722}
-  .dot.err{background:var(--up-hi); box-shadow:0 0 0 3px #e2453b22}
+  .dot.live{background:var(--down-hi); box-shadow:0 0 0 3px rgba(var(--down-rgb),.14)}
+  .dot.warn{background:var(--amber-hi); box-shadow:0 0 0 3px rgba(var(--accent-rgb),.14)}
+  .dot.err{background:var(--up-hi); box-shadow:0 0 0 3px rgba(var(--up-rgb),.14)}
   .topbar .spacer{flex:1}
 
   /* ---------- 主數字 ---------- */
@@ -89,7 +117,7 @@
   }
   .trend-read b{color:var(--ivory); font-weight:500}
   .trend-plot{
-    border:1px solid var(--rule-soft); border-radius:2px; background:var(--ink2);
+    border:1px solid var(--rule-soft); border-radius:var(--r); background:var(--ink2);
     overflow:hidden; min-height:120px;
   }
   .trend-plot svg{display:block; width:100%}
@@ -126,7 +154,7 @@
   .market{
     display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr));
     gap:1px; margin-top:30px; background:var(--rule-soft);
-    border:1px solid var(--rule-soft); border-radius:2px; overflow:hidden;
+    border:1px solid var(--rule-soft); border-radius:var(--r); overflow:hidden;
   }
   .market:empty{display:none}
   .mk{background:var(--ink2); padding:13px 15px}
@@ -168,14 +196,14 @@
   .subtotal b{font-weight:500; color:var(--ivory)}
   .cards{display:grid; grid-template-columns:repeat(auto-fill,minmax(228px,1fr)); gap:12px}
   .card{
-    background:var(--ink2); border:1px solid var(--rule-soft); border-radius:3px;
+    background:var(--ink2); border:1px solid var(--rule-soft); border-radius:var(--r);
     padding:14px 15px 15px; display:flex; flex-direction:column;
   }
   .card.dead{opacity:.5}
   /* 漲跌停：整張卡染色。顏色跟著「漲跌顏色」設定走。 */
-  .card.cap-up{border-color:var(--up); background:linear-gradient(170deg,#e2453b26,#e2453b08 60%)}
+  .card.cap-up{border-color:var(--up); background:linear-gradient(170deg,rgba(var(--up-rgb),.15),rgba(var(--up-rgb),.03) 60%)}
   .card.cap-up .card-price{color:var(--up-hi)}
-  .card.cap-down{border-color:var(--down); background:linear-gradient(170deg,#2fbf7126,#2fbf7108 60%)}
+  .card.cap-down{border-color:var(--down); background:linear-gradient(170deg,rgba(var(--down-rgb),.15),rgba(var(--down-rgb),.03) 60%)}
   .card.cap-down .card-price{color:var(--down-hi)}
   .chip.cap{font-weight:600; letter-spacing:.12em}
   .cap-up .chip.cap{border-color:var(--up); color:var(--up-hi)}
@@ -241,7 +269,7 @@
 
   /* ---------- 空狀態 ---------- */
   .empty{
-    border:1px dashed var(--rule); border-radius:3px; padding:34px 26px;
+    border:1px dashed var(--rule); border-radius:var(--r); padding:34px 26px;
     margin-top:30px; text-align:center;
   }
   .empty p{color:var(--dim); margin:0 0 18px; font-size:14px}
@@ -249,7 +277,7 @@
 
   /* ---------- 錯誤條 ---------- */
   .errbar{
-    margin-top:20px; border-left:2px solid var(--amber); background:#c9a2270d;
+    margin-top:20px; border-left:2px solid var(--amber); background:rgba(var(--accent-rgb),.05);
     padding:11px 14px; font-size:12.5px; color:var(--ivory);
   }
   .errbar b{font-family:var(--mono); font-size:10.5px; letter-spacing:.12em; color:var(--amber); display:block; margin-bottom:3px}
@@ -260,7 +288,7 @@
   }
 
   /* ---------- 設定面板 ---------- */
-  .scrim{position:fixed; inset:0; background:#06080bcc; opacity:0; pointer-events:none; transition:opacity .2s; z-index:40}
+  .scrim{position:fixed; inset:0; background:var(--scrim); opacity:0; pointer-events:none; transition:opacity .2s; z-index:40}
   .scrim.open{opacity:1; pointer-events:auto}
   .panel{
     position:fixed; top:0; right:0; bottom:0; width:min(560px,100%);
@@ -278,7 +306,7 @@
   .field .hint{font-size:11.5px; color:var(--dimmer); margin-top:5px; line-height:1.6}
   input,select{
     width:100%; background:var(--ink); border:1px solid var(--rule); color:var(--ivory);
-    padding:8px 10px; border-radius:2px; font-family:var(--mono); font-size:13px;
+    padding:8px 10px; border-radius:var(--r-sm); font-family:var(--mono); font-size:13px;
   }
   input:focus,select:focus{border-color:var(--amber); outline:none}
   .hgrid{display:grid; grid-template-columns:88px 1fr 1fr 1fr 30px; gap:7px; align-items:center; margin-bottom:7px}
@@ -289,7 +317,7 @@
   .hgrid input,.hgrid select{padding:6px 7px; font-size:12.5px}
   .del{background:none;border:0;color:var(--dimmer);font-size:17px;line-height:1;padding:4px}
   .del:hover{color:var(--up-hi)}
-  .seg{display:flex; border:1px solid var(--rule); border-radius:2px; overflow:hidden}
+  .seg{display:flex; border:1px solid var(--rule); border-radius:var(--r-sm); overflow:hidden}
   .seg button{
     flex:1; background:transparent; border:0; color:var(--dimmer);
     padding:9px 8px; font-size:12.5px; position:relative; transition:color .15s, background .15s;
@@ -340,14 +368,14 @@
   .rank td.i{color:var(--dimmer); width:28px}
   .rank td .nm{font-family:var(--sans); color:var(--ivory)}
   .rank td .cd{color:var(--dimmer); font-size:11px; margin-left:6px}
-  .rank tr.mine td{background:#c9a2270a}
-  .rank .chip{color:var(--amber-hi); border-color:#c9a22755}
+  .rank tr.mine td{background:rgba(var(--accent-rgb),.05)}
+  .rank .chip{color:var(--amber-hi); border-color:rgba(var(--accent-rgb),.35)}
   .mempty{padding:30px 0; color:var(--dim); font-size:13px}
   .heat{display:grid; grid-template-columns:repeat(auto-fill,minmax(118px,1fr)); gap:4px}
-  .heat .ht{padding:11px 10px 10px; border-radius:2px; background:var(--ink3); min-height:64px}
+  .heat .ht{padding:11px 10px 10px; border-radius:var(--r-sm); background:var(--ink3); min-height:64px}
   .heat .ht .n{font-size:12.5px; color:var(--ivory); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
   .heat .ht .p{font-family:var(--mono); font-size:15px; font-weight:600; margin-top:4px; color:var(--ivory)}
-  .heat .ht .x{font-family:var(--mono); font-size:10px; color:#e9e4d8a0; margin-top:1px}
+  .heat .ht .x{font-family:var(--mono); font-size:10px; color:var(--tile-sub); margin-top:1px}
   .heatlegend{display:flex; gap:3px; align-items:center; font-family:var(--mono); font-size:10px; color:var(--dimmer)}
   .heatlegend i{display:inline-block; width:16px; height:9px; border-radius:1px}
   .heat .ht.click{cursor:pointer; transition:outline-color .15s; outline:1px solid transparent}
@@ -456,6 +484,15 @@
         沒有密鑰也讀得到，適合手機當唯讀看板。<br>
         <span id="syncState"></span>
       </div>
+    </div>
+
+    <div class="field">
+      <label>配色</label>
+      <div class="seg" id="themeSeg">
+        <button data-v="navy" aria-pressed="true">海軍藍</button>
+        <button data-v="classic" aria-pressed="false">經典黑金</button>
+      </div>
+      <div class="hint">點了立即生效，只影響這台裝置。</div>
     </div>
 
     <div class="field">
@@ -578,7 +615,7 @@ const store = {
 const K = { hold:'pf.holdings', cfg:'pf.config', hist:'pf.history' };
 
 // 改版時記得改這個。頁尾會顯示，用來確認線上跑的是哪一版。
-const BUILD = 'v45';
+const BUILD = 'v46';
 
 let holdings = store.get(K.hold, []);
 /** 台灣習慣紅漲綠跌，其他地區反過來。存過設定的話以存的為準。 */
@@ -1789,6 +1826,20 @@ window.addEventListener('resize', () => {
   rzT = setTimeout(renderTrend, 150);
 });
 
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t;
+  store.set('pf.theme', t);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = t === 'navy' ? '#0B1324' : '#0E1116';
+  $('#themeSeg').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.v === t)));
+  // 走勢圖與熱力圖的顏色是畫進 SVG／inline style 的，換配色要重畫
+  renderTrend();
+  if (view === 'heat') renderHeat();
+}
+$('#themeSeg').onclick = e => {
+  const b = e.target.closest('button'); if (b) applyTheme(b.dataset.v);
+};
+
 for (const id of ['#colorSeg', '#feeSeg', '#buySeg']) {
   $(id).onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
@@ -2088,7 +2139,9 @@ function heatColor(p) {
   if (!Number.isFinite(p) || Math.abs(p) < 0.005) return 'var(--ink3)';
   const cls = dirClass(p);
   const a = (0.18 + Math.min(Math.abs(p), 3) / 3 * 0.72).toFixed(2);
-  return cls === 'up' ? `rgba(226,69,59,${a})` : `rgba(47,191,113,${a})`;
+  const css = getComputedStyle(document.documentElement);
+  const rgb = css.getPropertyValue(cls === 'up' ? '--up-rgb' : '--down-rgb').trim();
+  return `rgba(${rgb},${a})`;
 }
 
 async function loadMembers(id) {
@@ -2345,6 +2398,7 @@ $('#rangeSeg').querySelectorAll('button').forEach(x =>
 paintSound();
 render();
 setView(view);
+applyTheme(document.documentElement.dataset.theme === 'classic' ? 'classic' : 'navy');
 const fromLink = loadFromHash();
 schedule();
 (async () => {

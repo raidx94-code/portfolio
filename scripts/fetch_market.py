@@ -10,6 +10,7 @@
   data/futures/YYYYMMDD.json  期貨三大法人：台指期、小台、微台的交易與未平倉淨口數
   data/disposal.json          目前處置中／即將處置、最近的注意股（上市＋上櫃），每次執行都更新
   data/inst_hist.json         近 60 個交易日的三大法人買賣金額（上市＋上櫃）與加權指數收盤，畫歷史走勢用
+  data/calendar.json          未來約 45 天的除權息（上市＋上櫃）與法說會（公開資訊觀測站），每 6 小時最多更新一次
   data/latest.json            {"inst": "YYYYMMDD", "margin": "YYYYMMDD", "futures": "YYYYMMDD"}
 
 只用標準函式庫，GitHub Actions 與本機都能直接跑。證交所抓太兇會擋 IP，
@@ -18,6 +19,7 @@
 import argparse
 import json
 import re
+import ssl
 import sys
 import time
 import urllib.parse
@@ -384,6 +386,90 @@ def update_inst_hist(today):
     print(f"  inst_hist：{len(keep)} 天" + (f"（還差約 {remaining} 天，之後的排程會繼續回補）" if remaining else ""))
 
 
+# ── 行事曆：除權息、法說會 ──
+CAL_AHEAD = 45
+CAL_REFRESH = 6 * 3600
+
+
+def roc_cn(s):
+    """'115年12月08日' 或 '115/12/08' → '20261208'"""
+    m = re.match(r"\s*(\d{2,3})\D+(\d{1,2})\D+(\d{1,2})", str(s))
+    return f"{int(m.group(1)) + 1911}{int(m.group(2)):02d}{int(m.group(3)):02d}" if m else None
+
+
+def mops_conferences(typek, year, month):
+    global _last
+    wait = GAP - (time.time() - _last)
+    if wait > 0:
+        time.sleep(wait)
+    body = urllib.parse.urlencode({"encodeURIComponent": 1, "step": 1, "firstin": 1, "off": 1,
+                                   "TYPEK": typek, "year": str(year), "month": f"{month:02d}"}).encode()
+    try:
+        # 公開資訊觀測站（舊版）部分主機不接受 Python 預設的 TLS 加密套件，握手會失敗；
+        # 只有這裡放寬安全等級。抓的是公開資料，不送任何個人資訊。
+        ctx = ssl.create_default_context()
+        ctx.set_ciphers("DEFAULT@SECLEVEL=1")
+        ctx.options |= getattr(ssl, "OP_LEGACY_SERVER_CONNECT", 0x4)
+        req = urllib.request.Request("https://mopsov.twse.com.tw/mops/web/ajax_t100sb02_1", data=body,
+                                     headers={"User-Agent": UA["User-Agent"]})
+        with urllib.request.urlopen(req, timeout=40, context=ctx) as r:
+            html = r.read().decode("utf-8", errors="replace")
+    except Exception as e:
+        raise Blocked(f"公開資訊觀測站連不上：{e}") from e
+    finally:
+        _last = time.time()
+    out = []
+    for row in re.findall(r"<tr[^>]*>(.*?)</tr>", html, re.S):
+        cells = [re.sub(r"\s+", " ", re.sub(r"<[^>]+>|&nbsp;", " ", c)).strip() for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)]
+        if len(cells) >= 6 and re.fullmatch(r"\d{4}", cells[0]):
+            out.append({"t": "conf", "d": roc_cn(cells[2]), "code": cells[0], "name": cells[1],
+                        "mkt": "上市" if typek == "sii" else "上櫃", "time": cells[3][:10],
+                        "place": cells[4][:60], "note": cells[5][:80]})
+    return out
+
+
+def update_calendar(today):
+    path = ROOT / "calendar.json"
+    if path.exists():
+        old = json.loads(path.read_text(encoding="utf-8"))
+        if time.time() * 1000 - old.get("at", 0) < CAL_REFRESH * 1000:
+            print("  calendar：6 小時內更新過，略過")
+            return
+    lo = (today - timedelta(days=2)).strftime("%Y%m%d")
+    hi = (today + timedelta(days=CAL_AHEAD)).strftime("%Y%m%d")
+    events = []
+
+    tw = twse("exRight/TWT48U")
+    for r in tw.get("data") or []:
+        cash = num(r[7])
+        cash = round(cash, 4) if cash is not None else None
+        events.append({"t": "ex", "d": roc_cn(r[0]), "code": str(r[1]).strip(), "name": str(r[2]).strip(), "mkt": "上市",
+                       "kind": str(r[3]).strip(), "cash": cash, "stock": num(r[4]) or 0,
+                       "note": "" if cash is not None else "金額待公告"})
+    tp = tpex("bulletin/exDailyQ", startDate=slash(lo), endDate=slash(hi))
+    for r in ((tp.get("tables") or [{}])[0].get("data") or []):
+        events.append({"t": "ex", "d": roc_cn(r[0]), "code": str(r[1]).strip(), "name": str(r[2]).strip(), "mkt": "上櫃",
+                       "kind": str(r[8]).strip().replace("除", ""), "cash": round(num(r[13]) or 0, 4),
+                       "stock": round((num(r[14]) or 0) / 1000, 6), "note": ""})
+
+    months = {(today.year - 1911, today.month)}
+    nxt = (today.replace(day=1) + timedelta(days=32))
+    months.add((nxt.year - 1911, nxt.month))
+    for y, m in sorted(months):
+        for typek in ("sii", "otc"):
+            try:
+                events += mops_conferences(typek, y, m)
+            except Blocked as e:
+                print("  法說會略過：", e)
+
+    events = [e for e in events if e["d"] and lo <= e["d"] <= hi]
+    events.sort(key=lambda e: (e["d"], e["t"], e["code"]))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"ok": True, "at": int(time.time() * 1000), "from": lo, "to": hi, "events": events},
+                               ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    print(f"  calendar：除權息 {sum(e['t'] == 'ex' for e in events)} 筆，法說會 {sum(e['t'] == 'conf' for e in events)} 場")
+
+
 FETCH = {"inst": fetch_inst, "margin": fetch_margin}
 
 
@@ -439,16 +525,16 @@ def prune(today):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--date", help="YYYYMMDD；不給就處理今天與前一個交易日")
-    ap.add_argument("--kind", choices=["inst", "margin", "futures", "disposal", "hist", "all"], default="all")
+    ap.add_argument("--kind", choices=["inst", "margin", "futures", "disposal", "hist", "calendar", "all"], default="all")
     a = ap.parse_args()
     today = datetime.now(TPE).date()
     dates = [a.date] if a.date else weekdays_back(today, 2)
-    kinds = [*FETCH, "futures", "disposal", "hist"] if a.kind == "all" else [a.kind]
+    kinds = [*FETCH, "futures", "disposal", "hist", "calendar"] if a.kind == "all" else [a.kind]
     failed = False
     for kind in kinds:
-        if kind in ("disposal", "hist"):
+        if kind in ("disposal", "hist", "calendar"):
             try:
-                (update_disposal if kind == "disposal" else update_inst_hist)(today)
+                {"disposal": update_disposal, "hist": update_inst_hist, "calendar": update_calendar}[kind](today)
             except Blocked as e:
                 print(f"  {kind}：{e}")
                 failed = True

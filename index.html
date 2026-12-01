@@ -350,6 +350,8 @@
   .heat .ht .x{font-family:var(--mono); font-size:10px; color:#e9e4d8a0; margin-top:1px}
   .heatlegend{display:flex; gap:3px; align-items:center; font-family:var(--mono); font-size:10px; color:var(--dimmer)}
   .heatlegend i{display:inline-block; width:16px; height:9px; border-radius:1px}
+  .heat .ht.click{cursor:pointer; transition:outline-color .15s; outline:1px solid transparent}
+  .heat .ht.click:hover{outline-color:var(--amber)}
 
   @media (max-width:620px){
     th.hide,td.hide{display:none}
@@ -576,7 +578,7 @@ const store = {
 const K = { hold:'pf.holdings', cfg:'pf.config', hist:'pf.history' };
 
 // 改版時記得改這個。頁尾會顯示，用來確認線上跑的是哪一版。
-const BUILD = 'v44';
+const BUILD = 'v45';
 
 let holdings = store.get(K.hold, []);
 /** 台灣習慣紅漲綠跌，其他地區反過來。存過設定的話以存的為準。 */
@@ -1980,7 +1982,7 @@ let view = store.get('pf.view', 'pf');
 if (!VIEWS.includes(view)) view = 'pf';
 const mk = {
   global: { data: null, err: '' },
-  heat: { data: null, err: '', mkt: 'tse' },
+  heat: { data: null, err: '', mkt: 'tse', open: null, members: null, mErr: '', mLoading: false },
   inst: { data: null, err: '', date: '', mkt: 'twse', cat: 5, side: 'buy', etf: false },
   margin: { data: null, err: '', date: '', mkt: 'twse', side: 'finUp', etf: false },
 };
@@ -2070,6 +2072,7 @@ function renderGlobal() {
 /* ── 熱力圖 ── */
 async function loadHeat() {
   const st = mk.heat;
+  if (st.open) return loadMembers(st.open);
   if (!st.data) $('#view-heat').innerHTML = '<div class="mempty">載入類股…</div>';
   try {
     st.data = await mkFetch('/market/sectors');
@@ -2088,9 +2091,55 @@ function heatColor(p) {
   return cls === 'up' ? `rgba(226,69,59,${a})` : `rgba(47,191,113,${a})`;
 }
 
+async function loadMembers(id) {
+  const st = mk.heat;
+  if (st.open !== id) { st.members = null; st.mErr = ''; }
+  st.open = id;
+  st.mLoading = true;
+  renderHeat();
+  try {
+    st.members = await mkFetch('/market/sector?id=' + encodeURIComponent(id));
+    st.mErr = '';
+  } catch (e) {
+    st.mErr = e.message;
+  }
+  st.mLoading = false;
+  if (st.open === id) renderHeat();
+}
+
+function renderMembers() {
+  const st = mk.heat;
+  const d = st.members;
+  const mine = myCodes();
+  const tile = (d?.name || (st.data?.[st.mkt] || []).find(x => x.id === st.open)?.name || '');
+  const head = `<div class="mbar">
+      <button class="btn" data-act="hback">← 返回熱力圖</button>
+      <span style="font-size:15px">${esc(tile)}<span class="chip">${st.open?.[0] === 'o' ? '上櫃' : '上市'}</span></span>
+      <span class="note">${st.mLoading ? '載入中…' : d ? `${d.stocks.length} 檔　·　更新於 ${fmtStamp(d.ts) || ''}` : ''}</span>
+    </div>`;
+  if (!d) return head + `<div class="mempty">${st.mLoading ? '載入成分股…' : '抓不到成分股：' + esc(st.mErr)}</div>`;
+  const rows = d.stocks
+    .map(x => ({ ...x, p: x.price != null && x.prev ? (x.price - x.prev) / x.prev * 100 : null }))
+    .sort((a, b) => (b.p ?? -999) - (a.p ?? -999));
+  const up = rows.filter(x => x.p > 0).length, down = rows.filter(x => x.p < 0).length;
+  return head + `<div class="mbar"><span class="note">上漲 ${up}　下跌 ${down}　平盤或無成交 ${rows.length - up - down}　·　依漲跌幅排序</span></div>
+    <table class="rank"><thead><tr><th>#</th><th>股票</th><th>成交價</th><th>漲跌幅</th><th class="hide">漲跌</th><th class="hide">成交量（張）</th></tr></thead><tbody>
+    ${rows.map((r, i) => {
+      const c = dirClass(r.p);
+      return `<tr class="${mine.has(r.code) ? 'mine' : ''}"><td class="i">${i + 1}</td>
+        <td><span class="nm">${esc(r.name)}</span><span class="cd">${esc(r.code)}</span>${mine.has(r.code) ? '<span class="chip">持有</span>' : ''}</td>
+        <td class="${c}">${r.price == null ? '—' : nf2.format(r.price)}</td>
+        <td class="${c}">${r.p == null ? '—' : pct(r.p)}</td>
+        <td class="hide ${c}">${r.p == null ? '—' : sgn2(r.price - r.prev)}</td>
+        <td class="hide">${r.vol == null ? '—' : nf0.format(r.vol)}</td></tr>`;
+    }).join('')}
+    </tbody></table>`;
+}
+
 function renderHeat() {
   const box = $('#view-heat');
   const st = mk.heat;
+  if (st.open) { box.innerHTML = renderMembers(); return; }
   const d = st.data;
   if (!d) { box.innerHTML = `<div class="mempty">抓不到類股資料：${esc(st.err)}</div>`; return; }
   const list = (d[st.mkt] || [])
@@ -2108,18 +2157,22 @@ function renderHeat() {
       <span class="note">上漲 ${up}　下跌 ${down}　·　依漲跌幅排序</span>
       <span class="heatlegend">−3%${legend}+3%</span>
     </div>
-    ${list.length ? `<div class="heat">${list.map(x => `<div class="ht" style="background:${heatColor(x.p)}">
+    ${list.length ? `<div class="heat">${list.map(x => `<div class="ht${st.mkt === 'us' ? '' : ' click'}" data-id="${esc(x.id)}" style="background:${heatColor(x.p)}">
         <div class="n">${esc(x.name)}</div>
         <div class="p">${pct(x.p)}</div>
         <div class="x">${st.mkt === 'us' ? esc(x.id) : nf2.format(x.price)}</div>
       </div>`).join('')}</div>` : '<div class="mempty">目前沒有報價</div>'}
     <div class="mbar" style="margin-top:14px"><span class="note">更新於 ${fmtStamp(d.ts) || ''}${st.err ? '　·　上次更新失敗：' + esc(st.err) : ''}
-      　·　${st.mkt === 'us' ? '美股用 SPDR 產業 ETF 代表各類股（Yahoo，延遲報價）' : '證交所類股指數，盤中即時'}</span></div>`;
+      　·　${st.mkt === 'us' ? '美股用 SPDR 產業 ETF 代表各類股（Yahoo，延遲報價）' : '證交所類股指數，盤中即時；點類股看成分股'}</span></div>`;
 }
 
 $('#view-heat').addEventListener('click', e => {
+  const st = mk.heat;
+  if (e.target.closest('[data-act=hback]')) { st.open = null; st.members = null; renderHeat(); return; }
+  const t = e.target.closest('.ht.click');
+  if (t) { loadMembers(t.dataset.id); return; }
   const b = e.target.closest('[data-act=hm]'); if (!b) return;
-  mk.heat.mkt = b.dataset.v;
+  st.mkt = b.dataset.v;
   renderHeat();
 });
 

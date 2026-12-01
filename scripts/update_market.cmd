@@ -11,7 +11,7 @@ set PY=C:\Users\Raid.L\AppData\Local\Programs\Python\Python312\python.exe
 for /f %%i in ('powershell -NoProfile -Command "Get-Date -Format yyyy-MM-dd"') do set RUNDATE=%%i
 set LOG=logs\market_%RUNDATE%.log
 echo ===== %RUNDATE% %TIME% start ===== >> "%LOG%"
-git pull -q --rebase origin main >> "%LOG%" 2>&1
+git pull -q --rebase --autostash origin main >> "%LOG%" 2>&1
 "%PY%" scripts\fetch_market.py >> "%LOG%" 2>&1
 git add data >> "%LOG%" 2>&1
 git diff --cached --quiet

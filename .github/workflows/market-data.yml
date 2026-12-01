@@ -3,23 +3,14 @@ name: market-data
 # 每個交易日抓證交所／櫃買的盤後資料，存成 data/*.json 給網頁讀。
 # 時間是 UTC（台北減 8 小時）。GitHub 的排程常延遲 10–30 分鐘，所以多排幾次；
 # 已經抓齊的日期腳本不會碰網路。
+# 2026-12-01 實測：證交所也擋 GitHub Actions 的 IP，所以排程改在使用者電腦上跑
+# （scripts/update_market.cmd + register_market_task.ps1）。這裡只留手動觸發，方便日後再測。
 on:
-  schedule:
-    - cron: '40 7 * * 1-5'    # 15:40 三大法人
-    - cron: '20 8 * * 1-5'    # 16:20 補上櫃
-    - cron: '10 9 * * 1-5'    # 17:10
-    - cron: '50 13 * * 1-5'   # 21:50 融資融券
-    - cron: '40 14 * * 1-5'   # 22:40
   workflow_dispatch:
     inputs:
       date:
         description: 'YYYYMMDD（留空＝今天與前一個交易日）'
         required: false
-  push:
-    branches: [main]
-    paths:
-      - 'scripts/fetch_market.py'
-      - '.github/workflows/market-data.yml'
 
 permissions:
   contents: write

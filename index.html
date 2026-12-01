@@ -370,6 +370,10 @@
   .ptt-list .pn.hot{color:var(--up-hi)} .ptt-list .pn.mid{color:var(--amber-hi)} .ptt-list .pn.low{color:var(--dim)}
   .ptt-list .dt{margin-left:auto; color:var(--dimmer); font-family:var(--mono); font-size:11px; flex:none}
   .tbars .b{display:grid; grid-template-columns:38px 100px 1fr 52px; gap:8px; align-items:center; font-size:12px; margin-bottom:6px}
+  .stockbars .b{grid-template-columns:24px minmax(110px,160px) 1fr 52px 92px}
+  .stockbars .cd{color:var(--dimmer); font-family:var(--mono); font-size:11px; margin-left:5px}
+  .stockbars .pn2{font-family:var(--mono); font-size:11px; text-align:right; white-space:nowrap}
+  @media (max-width:620px){ .stockbars .b{grid-template-columns:20px 110px 1fr 46px} .stockbars .pn2{display:none} }
   .tbars .tg{font-size:10px; text-align:center; border-radius:3px; padding:1px 0; color:#fff}
   .tbars .tg.bull{background:rgba(var(--up-rgb),.55)} .tbars .tg.bear{background:rgba(var(--down-rgb),.55)}
   .tbars .tg.topic{background:rgba(var(--accent-rgb),.45)} .tbars .tg.mine{background:#a16207}
@@ -635,7 +639,7 @@ const store = {
 const K = { hold:'pf.holdings', cfg:'pf.config', hist:'pf.history' };
 
 // 改版時記得改這個。頁尾會顯示，用來確認線上跑的是哪一版。
-const BUILD = 'v53';
+const BUILD = 'v54';
 
 let holdings = store.get(K.hold, []);
 /** 台灣習慣紅漲綠跌，其他地區反過來。存過設定的話以存的為準。 */
@@ -2538,6 +2542,22 @@ async function loadPtt() {
   renderPtt();
 }
 
+/** 閒聊留言裡被提到的股票：次數，以及提到它的推文偏多／偏空各幾則 */
+function stockHeat(c, bullCol, bearCol) {
+  const list = c.stocks || [];
+  if (!list.length) return '';
+  const mine = myCodes();
+  const max = Math.max(1, ...list.map(x => x.n));
+  return `<div class="mgroup" style="margin-top:18px">📈 留言提到的股票　·　前 ${list.length} 名</div>
+    <div class="tbars stockbars">${list.map((x, i) => `<div class="b">
+      <span class="n" style="text-align:left">${i + 1}</span>
+      <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.name)}<span class="cd">${esc(x.code)}</span>${mine.has(x.code) ? '<span class="chip">持有</span>' : ''}</span>
+      <span class="track"><span class="fill" style="display:block;width:${(x.n / max * 100).toFixed(0)}%;background:var(--amber)"></span></span>
+      <span class="n">${x.n} 次</span>
+      <span class="pn2"><span style="color:${bullCol}">多 ${x.bull}</span>　<span style="color:${bearCol}">空 ${x.bear}</span></span>
+    </div>`).join('')}</div>`;
+}
+
 function renderPtt() {
   const st = mk.ptt, d = st.data, box = $('#view-ptt');
   if (!d) { box.innerHTML = `<div class="mempty">抓不到 PTT：${esc(st.err)}</div>`; return; }
@@ -2555,7 +2575,7 @@ function renderPtt() {
     const upCol = 'var(--up)', dnCol = 'var(--down)';
     const bullCol = dirClass(1) === 'up' ? upCol : dnCol, bearCol = dirClass(1) === 'up' ? dnCol : upCol;
     const tagName = { bull: '偏多', bear: '偏空', topic: '話題', mine: '持股' };
-    const rows = [...(c.groups || []), ...(c.mine || []).map(([label, n]) => ({ label, n, type: 'mine' }))];
+    const rows = c.groups || [];
     const max = Math.max(1, ...rows.map(r => r.n));
     const barCol = t => t === 'bull' ? bullCol : t === 'bear' ? bearCol : t === 'mine' ? '#ca8a04' : 'var(--amber)';
     chatHtml = `<div style="font-size:13.5px"><a href="${esc(c.url)}" target="_blank" rel="noopener" style="color:var(--amber-hi)">${esc(c.title)} ↗</a></div>
@@ -2567,7 +2587,8 @@ function renderPtt() {
       <div class="sentbar"><span style="width:${bp.toFixed(1)}%;background:${bullCol}"></span><span style="width:${(100 - bp).toFixed(1)}%;background:${bearCol}"></span></div>
       <div class="tbars" style="margin-top:12px">${rows.map(r => `<div class="b"><span class="tg ${r.type}">${tagName[r.type]}</span><span>${esc(r.label)}</span>
         <span class="track"><span class="fill" style="display:block;width:${(r.n / max * 100).toFixed(0)}%;background:${barCol(r.type)}"></span></span>
-        <span class="n">${r.n} 次</span></div>`).join('')}</div>`;
+        <span class="n">${r.n} 次</span></div>`).join('')}</div>
+      ${stockHeat(c, bullCol, bearCol)}`;
   }
   box.innerHTML = `<div class="ptt-grid">
       <div class="ptt-card"><h3>🔥 最新爆文（推文 100 以上）</h3>${hot}</div>

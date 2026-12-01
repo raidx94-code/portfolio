@@ -11,6 +11,7 @@
   data/disposal.json          目前處置中／即將處置、最近的注意股（上市＋上櫃），每次執行都更新
   data/inst_hist.json         近 60 個交易日的三大法人買賣金額（上市＋上櫃）與加權指數收盤，畫歷史走勢用
   data/calendar.json          未來約 45 天的除權息（上市＋上櫃）與法說會（公開資訊觀測站），每 6 小時最多更新一次
+  data/stocks.json            上市櫃股票與 ETF 的代號→名稱（取自最新的法人檔），給 Worker 比對 PTT 留言用
   data/latest.json            {"inst": "YYYYMMDD", "margin": "YYYYMMDD", "futures": "YYYYMMDD"}
 
 只用標準函式庫，GitHub Actions 與本機都能直接跑。證交所抓太兇會擋 IP，
@@ -503,6 +504,24 @@ def weekdays_back(today, n):
     return out
 
 
+def update_stocks():
+    """從最新的法人檔整理代號→名稱，不需要額外連網。"""
+    files = sorted((ROOT / "inst").glob("*.json")) if (ROOT / "inst").exists() else []
+    if not files:
+        return
+    j = json.loads(files[-1].read_text(encoding="utf-8"))
+    names = {}
+    for part in ("twse", "tpex"):
+        for r in ((j.get(part) or {}).get("rows") or []):
+            if is_stock(r[0]) and r[1]:
+                names[r[0]] = r[1]
+    path = ROOT / "stocks.json"
+    text = json.dumps(dict(sorted(names.items())), ensure_ascii=False, separators=(",", ":"))
+    if not path.exists() or path.read_text(encoding="utf-8") != text:
+        path.write_text(text, encoding="utf-8")
+        print(f"  stocks：{len(names)} 檔")
+
+
 def update_latest():
     latest = {}
     for kind in [*FETCH, "futures"]:
@@ -546,6 +565,7 @@ def main():
                 print(f"  {kind} {d}：{e}")
                 failed = True
     prune(today)
+    update_stocks()
     print("latest:", update_latest())
     # 被擋要讓排程顯示失敗，才看得出來；單純還沒公布不算失敗
     return 2 if failed else 0

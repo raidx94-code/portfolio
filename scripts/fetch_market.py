@@ -7,13 +7,16 @@
 輸出：
   data/inst/YYYYMMDD.json     三大法人：買賣金額（元）＋個股買賣超（張）
   data/margin/YYYYMMDD.json   融資融券：餘額（張、仟元）＋個股增減（張）
-  data/latest.json            {"inst": "YYYYMMDD", "margin": "YYYYMMDD"}
+  data/futures/YYYYMMDD.json  期貨三大法人：台指期、小台、微台的交易與未平倉淨口數
+  data/disposal.json          目前處置中／即將處置、最近的注意股（上市＋上櫃），每次執行都更新
+  data/latest.json            {"inst": "YYYYMMDD", "margin": "YYYYMMDD", "futures": "YYYYMMDD"}
 
 只用標準函式庫，GitHub Actions 與本機都能直接跑。證交所抓太兇會擋 IP，
 所以每次請求間隔幾秒，已經抓齊的日期完全不碰網路。
 """
 import argparse
 import json
+import re
 import sys
 import time
 import urllib.parse
@@ -177,6 +180,129 @@ def fetch_margin(d, need_twse=True):
     return twse_part, tpex_part
 
 
+# ── 期貨三大法人（期交所） ──
+FUT_NAMES = {"臺股期貨": "TX", "小型臺指期貨": "MTX", "微型臺指期貨": "TMF"}
+FUT_WHO = {"自營商": "dealer", "投信": "trust", "外資及陸資": "foreign"}
+
+
+def taifex_csv(start, end):
+    global _last
+    wait = GAP - (time.time() - _last)
+    if wait > 0:
+        time.sleep(wait)
+    body = urllib.parse.urlencode({"queryStartDate": start, "queryEndDate": end, "commodityId": ""}).encode()
+    try:
+        req = urllib.request.Request("https://www.taifex.com.tw/cht/3/futContractsDateDown", data=body, headers=UA)
+        with urllib.request.urlopen(req, timeout=40) as r:
+            raw = r.read()
+    except Exception as e:
+        raise Blocked(f"期交所連不上：{e}") from e
+    finally:
+        _last = time.time()
+    text = raw.decode("cp950", errors="replace")
+    if not text.startswith("日期,"):
+        return []
+    return [line.split(",") for line in text.strip().splitlines()[1:]]
+
+
+def ensure_futures(d):
+    path = ROOT / "futures" / f"{d}.json"
+    if path.exists():
+        return True
+    start = (datetime.strptime(d, "%Y%m%d") - timedelta(days=10)).strftime("%Y/%m/%d")
+    rows = taifex_csv(start, slash(d))
+    by_date = {}
+    for r in rows:
+        if len(r) < 15 or r[1] not in FUT_NAMES or r[2] not in FUT_WHO:
+            continue
+        day = r[0].replace("/", "")
+        by_date.setdefault(day, {}).setdefault(FUT_NAMES[r[1]], {})[FUT_WHO[r[2]]] = {
+            "trade": num(r[7]), "oi": num(r[13]), "oiAmt": num(r[14]), "long": num(r[9]), "short": num(r[11]),
+        }
+    if d not in by_date:
+        print(f"  futures {d}：尚無資料")
+        return False
+    prev = max((x for x in by_date if x < d), default=None)
+    items = {}
+    for code, who in by_date[d].items():
+        for k, v in who.items():
+            v["oiPrev"] = (by_date.get(prev, {}).get(code, {}).get(k) or {}).get("oi")
+        items[code] = who
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = {"ok": True, "kind": "futures", "date": d, "prev": prev, "at": int(time.time() * 1000), "items": items}
+    path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    print(f"  futures {d}：已寫入（前一日 {prev}）")
+    return True
+
+
+# ── 處置股、注意股 ──
+def is_stock(code):
+    """一般股票（4 碼）與 ETF（00 開頭）。權證、可轉債不列。"""
+    return bool(re.fullmatch(r"\d{4}", code) or re.fullmatch(r"00\d{2,4}[A-Z]?", code))
+
+
+def roc_range(s):
+    """'115/11/25～115/12/01' 或 '115/11/30~115/12/04' → ('20261125', '20261201')"""
+    parts = re.split(r"[～~]", str(s))
+    if len(parts) != 2:
+        return None, None
+    return roc_to_ymd(parts[0].strip()), roc_to_ymd(parts[1].strip())
+
+
+def clean_name(n):
+    return re.sub(r"\(.*?\)", "", str(n)).strip()
+
+
+def update_disposal(today):
+    t = today.strftime("%Y%m%d")
+    since = (today - timedelta(days=21)).strftime("%Y%m%d")
+    out = {"ok": True, "kind": "disposal", "at": int(time.time() * 1000), "date": t, "disposal": [], "notice": []}
+
+    tw = twse("announcement/punish", startDate=since, endDate=t)
+    for r in tw.get("data") or []:
+        code = str(r[2]).strip()
+        a, b = roc_range(r[6])
+        if is_stock(code) and b and b >= t:
+            out["disposal"].append({"code": code, "name": str(r[3]).strip(), "market": "上市", "announced": roc_to_ymd(r[1]),
+                                    "start": a, "end": b, "level": str(r[7]).strip(), "reason": str(r[5]).strip()})
+    tp = tpex("bulletin/disposal", startDate=slash(since), endDate=slash(t))
+    for r in ((tp.get("tables") or [{}])[0].get("data") or []):
+        code = str(r[2]).strip()
+        a, b = roc_range(r[5])
+        if is_stock(code) and b and b >= t:
+            out["disposal"].append({"code": code, "name": clean_name(r[3]), "market": "上櫃", "announced": roc_to_ymd(r[1]),
+                                    "start": a, "end": b, "level": str(r[7]).strip(), "reason": str(r[6]).strip()})
+
+    # 注意股：今天的還沒公布就看最近一個交易日
+    for d in weekdays_back(today, 3):
+        notice = []
+        nt = twse("announcement/notice", startDate=d, endDate=d)
+        for r in nt.get("data") or []:
+            code = str(r[1]).strip()
+            if is_stock(code):
+                notice.append({"code": code, "name": str(r[2]).strip(), "market": "上市", "count": num(r[3]),
+                               "info": re.sub(r"<[^>]+>", "", str(r[4])).strip()[:160]})
+        ta = tpex("bulletin/attention", startDate=slash(d), endDate=slash(d))
+        for r in ((ta.get("tables") or [{}])[0].get("data") or []):
+            code = str(r[1]).strip()
+            if is_stock(code):
+                notice.append({"code": code, "name": clean_name(r[2]), "market": "上櫃", "count": num(r[3]),
+                               "info": re.sub(r"<[^>]+>", "", str(r[4])).strip()[:160]})
+        if notice or d < t:
+            out["notice"], out["noticeDate"] = notice, d
+            break
+
+    out["disposal"].sort(key=lambda x: (x["start"] or "", x["code"]))
+    path = ROOT / "disposal.json"
+    old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if {k: old.get(k) for k in ("disposal", "notice", "noticeDate")} == {k: out.get(k) for k in ("disposal", "notice", "noticeDate")}:
+        print("  disposal：沒有變化")
+        return
+    ROOT.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    print(f"  disposal：處置 {len(out['disposal'])} 檔，注意 {len(out['notice'])} 檔（{out.get('noticeDate')}）")
+
+
 FETCH = {"inst": fetch_inst, "margin": fetch_margin}
 
 
@@ -212,7 +338,7 @@ def weekdays_back(today, n):
 
 def update_latest():
     latest = {}
-    for kind in FETCH:
+    for kind in [*FETCH, "futures"]:
         files = sorted((ROOT / kind).glob("*.json")) if (ROOT / kind).exists() else []
         if files:
             latest[kind] = files[-1].stem
@@ -223,7 +349,7 @@ def update_latest():
 
 def prune(today):
     cut = (today - timedelta(days=KEEP_DAYS)).strftime("%Y%m%d")
-    for kind in FETCH:
+    for kind in [*FETCH, "futures"]:
         for f in (ROOT / kind).glob("*.json") if (ROOT / kind).exists() else []:
             if f.stem < cut:
                 f.unlink()
@@ -232,16 +358,23 @@ def prune(today):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--date", help="YYYYMMDD；不給就處理今天與前一個交易日")
-    ap.add_argument("--kind", choices=["inst", "margin", "all"], default="all")
+    ap.add_argument("--kind", choices=["inst", "margin", "futures", "disposal", "all"], default="all")
     a = ap.parse_args()
     today = datetime.now(TPE).date()
     dates = [a.date] if a.date else weekdays_back(today, 2)
-    kinds = list(FETCH) if a.kind == "all" else [a.kind]
+    kinds = [*FETCH, "futures", "disposal"] if a.kind == "all" else [a.kind]
     failed = False
     for kind in kinds:
+        if kind == "disposal":
+            try:
+                update_disposal(today)
+            except Blocked as e:
+                print(f"  disposal：{e}")
+                failed = True
+            continue
         for d in dates:
             try:
-                ensure(kind, d)
+                (ensure_futures(d) if kind == "futures" else ensure(kind, d))
             except Blocked as e:
                 print(f"  {kind} {d}：{e}")
                 failed = True

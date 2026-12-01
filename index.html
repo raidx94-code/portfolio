@@ -391,6 +391,8 @@
     <button data-v="heat" aria-pressed="false">熱力圖</button>
     <button data-v="inst" aria-pressed="false">法人</button>
     <button data-v="margin" aria-pressed="false">融資</button>
+    <button data-v="fut" aria-pressed="false">期貨</button>
+    <button data-v="disp" aria-pressed="false">處置</button>
   </nav>
 
   <div id="errbox"></div>
@@ -443,6 +445,8 @@
   <section class="mview" id="view-heat" hidden></section>
   <section class="mview" id="view-inst" hidden></section>
   <section class="mview" id="view-margin" hidden></section>
+  <section class="mview" id="view-fut" hidden></section>
+  <section class="mview" id="view-disp" hidden></section>
 </div>
 
 <div class="scrim" id="scrim"></div>
@@ -588,7 +592,7 @@ const store = {
 const K = { hold:'pf.holdings', cfg:'pf.config', hist:'pf.history' };
 
 // 改版時記得改這個。頁尾會顯示，用來確認線上跑的是哪一版。
-const BUILD = 'v47';
+const BUILD = 'v48';
 
 let holdings = store.get(K.hold, []);
 /** 台灣習慣紅漲綠跌，其他地區反過來。存過設定的話以存的為準。 */
@@ -1781,6 +1785,8 @@ $('#refreshBtn').onclick = () => {
   if (view === 'global') loadGlobal();
   else if (view === 'heat') loadHeat();
   else if (view === 'inst' || view === 'margin') loadMk(view);
+  else if (view === 'fut') loadFut();
+  else if (view === 'disp') loadDisp();
   else refresh();
 };
 
@@ -1987,7 +1993,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) refr
 // 行情來自 Worker 的 /market/global，開著時每 60 秒更新。
 // 法人與融資是 repo 裡的 data/*.json：證交所會擋 Cloudflare，
 // 改由 GitHub Actions（scripts/fetch_market.py）每天抓好存進來，網頁直接讀同網域的檔案。
-const VIEWS = ['pf', 'global', 'heat', 'inst', 'margin'];
+const VIEWS = ['pf', 'global', 'heat', 'inst', 'margin', 'fut', 'disp'];
 let view = store.get('pf.view', 'pf');
 if (!VIEWS.includes(view)) view = 'pf';
 const mk = {
@@ -1995,6 +2001,8 @@ const mk = {
   heat: { data: null, err: '', mkt: 'tse', open: null, members: null, mErr: '', mLoading: false },
   inst: { data: null, err: '', date: '', mkt: 'twse', cat: 5, side: 'buy', etf: false },
   margin: { data: null, err: '', date: '', mkt: 'twse', side: 'finUp', etf: false },
+  fut: { data: null, err: '', date: '' },
+  disp: { data: null, err: '' },
 };
 let gTimer = null;
 const mkBase = () => (cfg.url || '').replace(/\/+$/, '');
@@ -2017,6 +2025,10 @@ function setView(v) {
     gTimer = setInterval(() => { if (!document.hidden) load(); }, 60 * 1000);
   } else if (v === 'inst' || v === 'margin') {
     if (!mk[v].data) loadMk(v); else renderMk(v);
+  } else if (v === 'fut') {
+    if (!mk.fut.data) loadFut(); else renderFut();
+  } else if (v === 'disp') {
+    if (!mk.disp.data) loadDisp(); else renderDisp();
   }
 }
 
@@ -2187,6 +2199,119 @@ $('#view-heat').addEventListener('click', e => {
   st.mkt = b.dataset.v;
   renderHeat();
 });
+
+/* ── 期貨三大法人 ── */
+async function dataFile(kind, date) {
+  if (!date) {
+    const l = await fetch('data/latest.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : {}).catch(() => ({}));
+    date = l[kind];
+    if (!date) throw new Error('還沒有任何資料');
+  }
+  const r = await fetch(`data/${kind}/${date}.json`, { cache: 'no-store' });
+  if (!r.ok) throw new Error(r.status === 404 ? `${ymd(date)} 沒有資料（休市、尚未公布，或超過 90 天）` : 'HTTP ' + r.status);
+  return r.json();
+}
+
+async function loadFut() {
+  const st = mk.fut;
+  st.loading = true; renderFut();
+  try { st.data = await dataFile('futures', st.date); st.err = ''; }
+  catch (e) { st.data = null; st.err = e.message; }
+  st.loading = false; renderFut();
+}
+
+function renderFut() {
+  const st = mk.fut, d = st.data;
+  const dateVal = (st.date || d?.date) ? ymd(st.date || d.date).replace(/\//g, '-') : '';
+  const bar = `<div class="mbar">
+    <input type="date" data-act="date" value="${dateVal}">
+    <button class="btn" data-act="latest">最新</button>
+    <span class="note">${st.loading ? '載入中…' : d ? '資料日 ' + ymd(d.date) + (d.prev ? '　·　增減對照 ' + ymd(d.prev) : '') : ''}</span>
+  </div>`;
+  if (!d) { $('#view-fut').innerHTML = bar + `<div class="mempty">${st.loading ? '載入中…' : '沒有資料：' + esc(st.err)}</div>`; return; }
+  const who = [['foreign', '外資'], ['trust', '投信'], ['dealer', '自營商']];
+  const tx = d.items.TX || {};
+  const chg = v => v && v.oiPrev != null ? v.oi - v.oiPrev : null;
+  const cards = who.map(([k, n]) => {
+    const v = tx[k];
+    const c = chg(v);
+    return `<div class="mk"><div class="k">${n}　台指期未平倉</div>
+      <div class="v ${dirClass(v?.oi)}">${v ? sgn(v.oi) + ' 口' : '—'}</div>
+      <div class="d ${dirClass(c)}">${c == null ? '' : '較前日 ' + sgn(c) + ' 口'}</div>
+      <div class="s2">${v ? '當日交易淨額 ' + sgn(v.trade) + ' 口　·　契約淨額 ' + yi(v.oiAmt * 1000) : ''}</div></div>`;
+  }).join('');
+  const contracts = [['TX', '台指期（大台）'], ['MTX', '小型台指（小台）'], ['TMF', '微型台指（微台）']];
+  const table = `<table class="rank"><thead><tr><th>商品</th><th>身分</th><th>交易淨口數</th><th>未平倉淨口數</th><th>較前日</th><th class="hide">未平倉多方</th><th class="hide">未平倉空方</th><th class="hide">契約淨額</th></tr></thead><tbody>
+    ${contracts.map(([code, name]) => {
+      const it = d.items[code] || {};
+      const sum = who.reduce((a, [k]) => a + (it[k]?.oi || 0), 0);
+      return who.map(([k, n], i) => {
+        const v = it[k]; const c = chg(v);
+        return `<tr><td>${i === 0 ? `<span class="nm">${name}</span>` : ''}</td><td>${n}</td>
+          <td class="${dirClass(v?.trade)}">${v ? sgn(v.trade) : '—'}</td>
+          <td class="${dirClass(v?.oi)}">${v ? sgn(v.oi) : '—'}</td>
+          <td class="${dirClass(c)}">${c == null ? '—' : sgn(c)}</td>
+          <td class="hide">${v ? nf0.format(v.long) : '—'}</td>
+          <td class="hide">${v ? nf0.format(v.short) : '—'}</td>
+          <td class="hide ${dirClass(v?.oiAmt)}">${v ? yi(v.oiAmt * 1000) : '—'}</td></tr>`;
+      }).join('') + `<tr><td></td><td style="color:var(--dim)">三大法人合計</td><td></td><td class="${dirClass(sum)}">${sgn(sum)}</td><td></td><td class="hide"></td><td class="hide"></td><td class="hide"></td></tr>`;
+    }).join('')}
+  </tbody></table>`;
+  $('#view-fut').innerHTML = bar + `<div class="market">${cards}</div>
+    <div class="mgroup" style="margin-top:26px">各期貨商品</div>${table}
+    <div class="mbar" style="margin-top:14px"><span class="note">資料來源：期交所三大法人期貨交易資訊，每日約 15:00 公布、網頁約 15:45 更新。未平倉淨口數為多方減空方，正數代表偏多。</span></div>`;
+}
+
+$('#view-fut').addEventListener('click', e => {
+  if (e.target.closest('[data-act=latest]')) { mk.fut.date = ''; loadFut(); }
+});
+$('#view-fut').addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset.act === 'date' && t.value) { mk.fut.date = t.value.replace(/-/g, ''); loadFut(); }
+});
+
+/* ── 處置股、注意股 ── */
+async function loadDisp() {
+  const st = mk.disp;
+  st.loading = true; renderDisp();
+  try {
+    const r = await fetch('data/disposal.json', { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status === 404 ? '還沒有任何資料' : 'HTTP ' + r.status);
+    st.data = await r.json(); st.err = '';
+  } catch (e) { st.data = null; st.err = e.message; }
+  st.loading = false; renderDisp();
+}
+
+function renderDisp() {
+  const st = mk.disp, d = st.data;
+  if (!d) { $('#view-disp').innerHTML = `<div class="mempty">${st.loading ? '載入中…' : '沒有資料：' + esc(st.err)}</div>`; return; }
+  const mine = myCodes();
+  const today = (() => { const t = new Date(Date.now() + 8 * 3600e3); return t.toISOString().slice(0, 10).replace(/-/g, ''); })();
+  const md = v => v ? `${v.slice(4, 6)}/${v.slice(6)}` : '';
+  const stock = x => `<span class="nm">${esc(x.name)}</span><span class="cd">${esc(x.code)}</span>${mine.has(x.code) ? '<span class="chip">持有</span>' : ''}`;
+  const disp = (d.disposal || []).filter(x => !x.end || x.end >= today);
+  const mineHit = [...disp, ...(d.notice || [])].filter(x => mine.has(x.code));
+  const alert = mineHit.length
+    ? `<div class="errbar"><b>你的持股</b>${mineHit.map(x => esc(x.name) + '（' + esc(x.code) + '）').join('、')} 目前在處置或注意名單上。</div>` : '';
+  const dispTable = disp.length ? `<table class="rank"><thead><tr><th>#</th><th>股票</th><th>處置期間</th><th>狀態</th><th class="hide">措施</th><th class="hide">原因</th></tr></thead><tbody>
+    ${disp.map((x, i) => {
+      const on = x.start && x.start <= today;
+      return `<tr class="${mine.has(x.code) ? 'mine' : ''}"><td class="i">${i + 1}</td><td>${stock(x)}<span class="chip">${esc(x.market)}</span></td>
+        <td>${md(x.start)}–${md(x.end)}</td>
+        <td style="color:${on ? 'var(--up-hi)' : 'var(--amber-hi)'}">${on ? '處置中' : '即將處置'}</td>
+        <td class="hide" style="font-family:var(--sans)">${esc(x.level)}</td>
+        <td class="hide" style="font-family:var(--sans);color:var(--dim)">${esc(x.reason)}</td></tr>`;
+    }).join('')}</tbody></table>` : '<div class="mempty">目前沒有處置中的股票</div>';
+  const noticeTable = (d.notice || []).length ? `<table class="rank"><thead><tr><th>#</th><th>股票</th><th>累計次數</th><th class="hide">注意交易資訊</th></tr></thead><tbody>
+    ${d.notice.map((x, i) => `<tr class="${mine.has(x.code) ? 'mine' : ''}"><td class="i">${i + 1}</td><td>${stock(x)}<span class="chip">${esc(x.market)}</span></td>
+      <td>${x.count ?? '—'}</td>
+      <td class="hide" style="font-family:var(--sans);color:var(--dim);text-align:left;white-space:normal;max-width:520px">${esc(x.info)}</td></tr>`).join('')}
+    </tbody></table>` : '<div class="mempty">這天沒有注意股</div>';
+  $('#view-disp').innerHTML = `${alert}
+    <div class="mgroup" style="margin-top:${alert ? '22px' : '0'}">處置股　·　${disp.length} 檔</div>${dispTable}
+    <div class="mgroup">注意股　·　${ymd(d.noticeDate)}　·　${(d.notice || []).length} 檔</div>${noticeTable}
+    <div class="mbar" style="margin-top:14px"><span class="note">只列股票與 ETF，不含權證與可轉債。處置期間內改為人工管制撮合（約 5 或 20 分鐘撮合一次）。網頁約 17:00、21:50 更新。</span></div>`;
+}
 
 /* ── 法人／融資 ── */
 async function loadMk(kind) {

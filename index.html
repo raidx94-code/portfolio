@@ -603,7 +603,7 @@ const store = {
 const K = { hold:'pf.holdings', cfg:'pf.config', hist:'pf.history' };
 
 // 改版時記得改這個。頁尾會顯示，用來確認線上跑的是哪一版。
-const BUILD = 'v49';
+const BUILD = 'v50';
 
 let holdings = store.get(K.hold, []);
 /** 台灣習慣紅漲綠跌，其他地區反過來。存過設定的話以存的為準。 */
@@ -2332,8 +2332,8 @@ const H_CATS = [['foreign', '外資'], ['trust', '投信'], ['dealerSelf', '自�
 async function loadInstHist() {
   try {
     const r = await fetch('data/inst_hist.json', { cache: 'no-store' });
-    mk.inst.hist = r.ok ? await r.json() : null;
-  } catch { mk.inst.hist = null; }
+    mk.inst.hist = r.ok ? await r.json() : { missing: true };
+  } catch { mk.inst.hist = { missing: true }; }
   if (view === 'inst') renderMk('inst');
 }
 
@@ -2348,7 +2348,7 @@ function histSeries() {
 
 function histHtml() {
   const st = mk.inst;
-  if (!st.hist) return '';
+  if (!st.hist) return '<div class="hist"><div class="mempty">載入歷史資料…</div></div>';
   const pts = histSeries();
   const segCat = H_CATS.map(([k, n]) => `<button data-act="hcat" data-v="${k}" aria-pressed="${st.hcat === k}">${n}</button>`).join('');
   const segN = [20, 40, 60].map(n => `<button data-act="hn" data-v="${n}" aria-pressed="${st.hn === n}">${n} 日</button>`).join('');

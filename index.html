@@ -3,52 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#0E1116">
+<meta name="theme-color" content="#0B1324">
 <title>持倉損益</title>
-<script>
-  // 配色只存在這台裝置。預設海軍藍；設定裡可切回經典黑金。
-  (function () {
-    var t = 'navy';
-    try { t = JSON.parse(localStorage.getItem('pf.theme')) || 'navy'; } catch (e) {}
-    document.documentElement.dataset.theme = t;
-  })();
-</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Noto+Sans+TC:wght@400;500&family=Noto+Serif+TC:wght@600;700&display=swap" rel="stylesheet">
 <style>
   :root{
-    --ink:#0E1116; --ink2:#151A21; --ink3:#1C222B;
-    --rule:#262E39; --rule-soft:#1E252E;
-    --ivory:#E9E4D8; --dim:#868D97; --dimmer:#5C636D;
-    --amber:#C9A227; --amber-hi:#F0C544;
-    --up:#E2453B; --up-hi:#FF6E60;
-    --down:#2FBF71; --down-hi:#56E39B;
-    --mono:'IBM Plex Mono',ui-monospace,monospace;
-    --sans:'Noto Sans TC',system-ui,sans-serif;
-    --serif:'Noto Serif TC',serif;
-    --pad:clamp(14px,3vw,28px);
-    /* 給半透明用的 RGB 三元組，和上面的實色對應 */
-    --up-rgb:226,69,59; --down-rgb:47,191,113; --accent-rgb:201,162,39;
-    --on-accent:#141008; --hover:#ffffff08; --scrim:#06080bcc; --tile-sub:#e9e4d8a0;
-    --r:3px; --r-sm:2px;
-  }
-  /* 海軍藍：參考常見的深藍看盤配色，底色帶藍、卡片分層更明顯、圓角加大、強調色改天藍 */
-  html[data-theme="navy"]{
+    /* 海軍藍配色（2026-12-01 參考網友的看盤網站）。變數名稱沿用舊版：amber 現在是天藍強調色 */
     --ink:#0B1324; --ink2:#121D33; --ink3:#1A2742;
     --rule:#2B3A5A; --rule-soft:#1F2C48;
     --ivory:#E6ECF5; --dim:#95A5BF; --dimmer:#62728F;
     --amber:#38BDF8; --amber-hi:#7DD3FC;
     --up:#EF4444; --up-hi:#F87171;
     --down:#22C55E; --down-hi:#4ADE80;
+    --mono:'IBM Plex Mono',ui-monospace,monospace;
+    --sans:'Noto Sans TC',system-ui,sans-serif;
+    --serif:'Noto Serif TC',serif;
+    --pad:clamp(14px,3vw,28px);
+    /* 給半透明用的 RGB 三元組，和上面的實色對應 */
     --up-rgb:239,68,68; --down-rgb:34,197,94; --accent-rgb:56,189,248;
     --on-accent:#03263A; --hover:#38bdf810; --scrim:#050a16cc; --tile-sub:#e6ecf5b0;
     --r:8px; --r-sm:6px;
   }
-  html[data-theme="navy"] .mk,html[data-theme="navy"] .card{box-shadow:0 1px 0 #ffffff06 inset}
-  html[data-theme="navy"] .market{gap:8px; background:transparent; border:0; overflow:visible}
-  html[data-theme="navy"] .market .mk{border:1px solid var(--rule-soft); border-radius:var(--r)}
-  html[data-theme="navy"] .tabs button[aria-pressed="true"]{color:var(--amber-hi)}
   *{box-sizing:border-box}
   html,body{margin:0}
   body{
@@ -389,6 +366,11 @@
   @media (prefers-reduced-motion:reduce){
     *{animation:none !important; transition:none !important}
   }
+  /* 海軍藍版面：大盤與行情格子分成獨立卡片 */
+  .mk,.card{box-shadow:0 1px 0 #ffffff06 inset}
+  .market{gap:8px; background:transparent; border:0; overflow:visible}
+  .market .mk{border:1px solid var(--rule-soft); border-radius:var(--r)}
+  .tabs button[aria-pressed="true"]{color:var(--amber-hi)}
 </style>
 </head>
 <body>
@@ -484,15 +466,6 @@
         沒有密鑰也讀得到，適合手機當唯讀看板。<br>
         <span id="syncState"></span>
       </div>
-    </div>
-
-    <div class="field">
-      <label>配色</label>
-      <div class="seg" id="themeSeg">
-        <button data-v="navy" aria-pressed="true">海軍藍</button>
-        <button data-v="classic" aria-pressed="false">經典黑金</button>
-      </div>
-      <div class="hint">點了立即生效，只影響這台裝置。</div>
     </div>
 
     <div class="field">
@@ -615,7 +588,7 @@ const store = {
 const K = { hold:'pf.holdings', cfg:'pf.config', hist:'pf.history' };
 
 // 改版時記得改這個。頁尾會顯示，用來確認線上跑的是哪一版。
-const BUILD = 'v46';
+const BUILD = 'v47';
 
 let holdings = store.get(K.hold, []);
 /** 台灣習慣紅漲綠跌，其他地區反過來。存過設定的話以存的為準。 */
@@ -1826,20 +1799,6 @@ window.addEventListener('resize', () => {
   rzT = setTimeout(renderTrend, 150);
 });
 
-function applyTheme(t) {
-  document.documentElement.dataset.theme = t;
-  store.set('pf.theme', t);
-  const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = t === 'navy' ? '#0B1324' : '#0E1116';
-  $('#themeSeg').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.v === t)));
-  // 走勢圖與熱力圖的顏色是畫進 SVG／inline style 的，換配色要重畫
-  renderTrend();
-  if (view === 'heat') renderHeat();
-}
-$('#themeSeg').onclick = e => {
-  const b = e.target.closest('button'); if (b) applyTheme(b.dataset.v);
-};
-
 for (const id of ['#colorSeg', '#feeSeg', '#buySeg']) {
   $(id).onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
@@ -2398,7 +2357,6 @@ $('#rangeSeg').querySelectorAll('button').forEach(x =>
 paintSound();
 render();
 setView(view);
-applyTheme(document.documentElement.dataset.theme === 'classic' ? 'classic' : 'navy');
 const fromLink = loadFromHash();
 schedule();
 (async () => {

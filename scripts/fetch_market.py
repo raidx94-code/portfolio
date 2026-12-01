@@ -1,0 +1,254 @@
+"""
+抓證交所／櫃買中心的盤後資料，存成網頁讀的 data/*.json。
+
+  python scripts/fetch_market.py            # 今天與前一個交易日，缺的或上櫃還沒到的才抓
+  python scripts/fetch_market.py --date 20261201
+
+輸出：
+  data/inst/YYYYMMDD.json     三大法人：買賣金額（元）＋個股買賣超（張）
+  data/margin/YYYYMMDD.json   融資融券：餘額（張、仟元）＋個股增減（張）
+  data/latest.json            {"inst": "YYYYMMDD", "margin": "YYYYMMDD"}
+
+只用標準函式庫，GitHub Actions 與本機都能直接跑。證交所抓太兇會擋 IP，
+所以每次請求間隔幾秒，已經抓齊的日期完全不碰網路。
+"""
+import argparse
+import json
+import sys
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1] / "data"
+TPE = timezone(timedelta(hours=8))
+KEEP_DAYS = 90
+GAP = 3.0                     # 每次請求之間的秒數
+UA = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
+_last = 0.0
+
+
+class Blocked(RuntimeError):
+    pass
+
+
+def get_json(base, params, who):
+    global _last
+    wait = GAP - (time.time() - _last)
+    if wait > 0:
+        time.sleep(wait)
+    url = base + "?" + urllib.parse.urlencode({**params, "response": "json"})
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=40) as r:
+            body = r.read()
+    except Exception as e:
+        raise Blocked(f"{who}連不上：{e}") from e
+    finally:
+        _last = time.time()
+    try:
+        return json.loads(body.decode("utf-8"))
+    except ValueError as e:
+        raise Blocked(f"{who}回應不是資料（可能擋了這個來源）") from e
+
+
+def twse(path, **p):
+    return get_json("https://www.twse.com.tw/rwd/zh/" + path, p, "證交所")
+
+
+def tpex(path, **p):
+    return get_json("https://www.tpex.org.tw/www/zh-tw/" + path, p, "櫃買中心")
+
+
+def num(v):
+    try:
+        f = float(str(v).replace(",", "").strip())
+    except ValueError:
+        return None
+    return int(f) if f.is_integer() else f
+
+
+def lots(v):
+    n = num(v)
+    return 0 if n is None else round(n / 1000)
+
+
+def slash(d):
+    return f"{d[:4]}/{d[4:6]}/{d[6:]}"
+
+
+def roc_to_ymd(s):
+    try:
+        y, m, dd = str(s).split("/")
+        return f"{int(y) + 1911}{m}{dd}"
+    except ValueError:
+        return None
+
+
+def inst_sum(rows):
+    out = {}
+    for r in rows or []:
+        name = "".join(str(r[0]).split()).replace("　", "")
+        v = [num(r[1]), num(r[2]), num(r[3])]
+        if name.startswith("外資及陸資(不含"):
+            out["foreign"] = v
+        elif name == "投信":
+            out["trust"] = v
+        elif "自行買賣" in name:
+            out["dealerSelf"] = v
+        elif "避險" in name:
+            out["dealerHedge"] = v
+        elif name == "合計" or "三大法人" in name:
+            out["total"] = v
+    return out
+
+
+def fetch_inst(d, need_twse=True):
+    twse_part = None
+    if need_twse:
+        bfi = twse("fund/BFI82U", type="day", dayDate=d)
+        if bfi.get("stat") == "OK" and bfi.get("date") == d:
+            t86 = twse("fund/T86", date=d, selectType="ALLBUT0999")
+            if t86.get("stat") == "OK" and t86.get("date") == d:
+                twse_part = {
+                    "sum": inst_sum(bfi.get("data")),
+                    # 外陸資(不含外資自營商) idx4、投信 idx10、自營商 idx11、三大法人 idx18；單位：張
+                    "rows": [[r[0].strip(), r[1].strip(), lots(r[4]), lots(r[10]), lots(r[11]), lots(r[18])]
+                             for r in t86.get("data", [])],
+                }
+    tpex_part = None
+    try:
+        s = tpex("insti/summary", type="Daily", date=slash(d))
+        st = (s.get("tables") or [{}])[0]
+        if s.get("date") == d and st.get("data"):
+            t = tpex("insti/dailyTrade", type="Daily", sect="EW", date=slash(d))
+            tt = (t.get("tables") or [{}])[0]
+            if tt.get("data") and roc_to_ymd(tt.get("date")) == d:
+                tpex_part = {
+                    "sum": inst_sum([[r[0], r[1], r[2], r[3]] for r in st["data"]]),
+                    # 外陸資(不含自營商) idx4、投信 idx13、自營商合計 idx22、三大法人 idx23
+                    "rows": [[r[0].strip(), r[1].strip(), lots(r[4]), lots(r[13]), lots(r[22]), lots(r[23])]
+                             for r in tt["data"]],
+                }
+    except Blocked as e:
+        print("  上櫃略過：", e)
+    return twse_part, tpex_part
+
+
+def fetch_margin(d, need_twse=True):
+    twse_part = None
+    if need_twse:
+        ms = twse("marginTrading/MI_MARGN", date=d, selectType="MS")
+        rows = ((ms.get("tables") or [{}])[0]).get("data") or []
+        if ms.get("stat") == "OK" and ms.get("date") == d and rows:
+            al = twse("marginTrading/MI_MARGN", date=d, selectType="ALL")
+            detail = next((t for t in al.get("tables", []) if (t.get("fields") or [""])[0] == "代號"), None)
+            if detail and detail.get("data"):
+                def row(label):
+                    return next((r for r in rows if str(r[0]).startswith(label)), None)
+
+                def pair(r):
+                    return [num(r[4]), num(r[5])] if r else None
+                twse_part = {
+                    "sum": {"finLots": pair(row("融資(")), "shortLots": pair(row("融券(")), "finAmt": pair(row("融資金額"))},
+                    # [代號, 名稱, 資餘額, 資增減, 券餘額, 券增減, 資使用率]；單位：張
+                    "rows": [[r[0].strip(), r[1].strip(), num(r[6]), num(r[6]) - num(r[5]),
+                              num(r[12]), num(r[12]) - num(r[11]), None] for r in detail["data"]],
+                }
+    tpex_part = None
+    try:
+        tp = tpex("margin/balance", date=slash(d))
+        t = (tp.get("tables") or [{}])[0]
+        if tp.get("date") == d and t.get("data"):
+            s = t.get("summary") or []
+            lots_row = next((r for r in s if str(r[1]).startswith("合計")), None)
+            amt_row = next((r for r in s if str(r[1]).startswith("融資金")), None)
+            tpex_part = {
+                "sum": {
+                    "finLots": [num(lots_row[2]), num(lots_row[6])] if lots_row else None,
+                    "shortLots": [num(lots_row[10]), num(lots_row[14])] if lots_row else None,
+                    "finAmt": [num(amt_row[2]), num(amt_row[6])] if amt_row else None,
+                },
+                "rows": [[r[0].strip(), r[1].strip(), num(r[6]), num(r[6]) - num(r[2]),
+                          num(r[14]), num(r[14]) - num(r[10]), num(r[8])] for r in t["data"]],
+            }
+    except Blocked as e:
+        print("  上櫃略過：", e)
+    return twse_part, tpex_part
+
+
+FETCH = {"inst": fetch_inst, "margin": fetch_margin}
+
+
+def ensure(kind, d):
+    """抓齊就回傳 True。上市沒資料（休市或未公布）回傳 False。"""
+    path = ROOT / kind / f"{d}.json"
+    old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    if old and old.get("twse") and old.get("tpex"):
+        return True
+    tw, tp = FETCH[kind](d, need_twse=not (old and old.get("twse")))
+    tw = tw or (old or {}).get("twse")
+    tp = tp or (old or {}).get("tpex")
+    if not tw:
+        print(f"  {kind} {d}：上市尚無資料")
+        return False
+    if old and old.get("twse") == tw and old.get("tpex") == tp:
+        return bool(tp)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = {"ok": True, "kind": kind, "date": d, "at": int(time.time() * 1000), "twse": tw, "tpex": tp}
+    path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    print(f"  {kind} {d}：已寫入（上市 {len(tw['rows'])} 檔，上櫃 {len(tp['rows']) if tp else '尚未公布'}）")
+    return bool(tp)
+
+
+def weekdays_back(today, n):
+    out, d = [], today
+    while len(out) < n:
+        if d.weekday() < 5:
+            out.append(d.strftime("%Y%m%d"))
+        d -= timedelta(days=1)
+    return out
+
+
+def update_latest():
+    latest = {}
+    for kind in FETCH:
+        files = sorted((ROOT / kind).glob("*.json")) if (ROOT / kind).exists() else []
+        if files:
+            latest[kind] = files[-1].stem
+    (ROOT / "latest.json").write_text(json.dumps(latest), encoding="utf-8")
+    return latest
+
+
+def prune(today):
+    cut = (today - timedelta(days=KEEP_DAYS)).strftime("%Y%m%d")
+    for kind in FETCH:
+        for f in (ROOT / kind).glob("*.json") if (ROOT / kind).exists() else []:
+            if f.stem < cut:
+                f.unlink()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--date", help="YYYYMMDD；不給就處理今天與前一個交易日")
+    ap.add_argument("--kind", choices=["inst", "margin", "all"], default="all")
+    a = ap.parse_args()
+    today = datetime.now(TPE).date()
+    dates = [a.date] if a.date else weekdays_back(today, 2)
+    kinds = list(FETCH) if a.kind == "all" else [a.kind]
+    failed = False
+    for kind in kinds:
+        for d in dates:
+            try:
+                ensure(kind, d)
+            except Blocked as e:
+                print(f"  {kind} {d}：{e}")
+                failed = True
+    prune(today)
+    print("latest:", update_latest())
+    # 被擋要讓排程顯示失敗，才看得出來；單純還沒公布不算失敗
+    return 2 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

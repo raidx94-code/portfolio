@@ -567,7 +567,7 @@ const store = {
 const K = { hold:'pf.holdings', cfg:'pf.config', hist:'pf.history' };
 
 // 改版時記得改這個。頁尾會顯示，用來確認線上跑的是哪一版。
-const BUILD = 'v42';
+const BUILD = 'v43';
 
 let holdings = store.get(K.hold, []);
 /** 台灣習慣紅漲綠跌，其他地區反過來。存過設定的話以存的為準。 */
@@ -1962,8 +1962,9 @@ document.addEventListener('keydown', e => {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 
 /* ---------- 市場分頁（行情、法人、融資） ---------- */
-// 資料都來自 Worker 的 /market/*。法人與融資一天只更新一次，Worker 存在 KV，
-// 這裡打開分頁才抓；行情分頁開著時每 60 秒更新一次。
+// 行情來自 Worker 的 /market/global，開著時每 60 秒更新。
+// 法人與融資是 repo 裡的 data/*.json：證交所會擋 Cloudflare，
+// 改由 GitHub Actions（scripts/fetch_market.py）每天抓好存進來，網頁直接讀同網域的檔案。
 const VIEWS = ['pf', 'global', 'inst', 'margin'];
 let view = store.get('pf.view', 'pf');
 if (!VIEWS.includes(view)) view = 'pf';
@@ -2026,6 +2027,7 @@ function renderGlobal() {
   if (!d) { box.innerHTML = `<div class="mempty">抓不到國際指標：${esc(mk.global.err)}</div>`; return; }
   const groups = [];
   for (const it of d.items) {
+    if (it.price == null) continue;
     let g = groups.find(x => x.g === it.g);
     if (!g) groups.push(g = { g: it.g, items: [] });
     g.items.push(it);
@@ -2050,7 +2052,7 @@ function renderGlobal() {
       </div>`;
     }).join('')}</div>`).join('') +
     `<div class="mbar" style="margin-top:14px"><span class="note">更新於 ${fmtStamp(d.ts) || ''}${mk.global.err ? '　·　上次更新失敗：' + esc(mk.global.err) : ''}${d.errors?.length ? '　·　' + esc(d.errors.length + ' 項抓不到') : ''}
-    　·　台股指數來自證交所，台指期來自期交所，其他來自 Yahoo（多為延遲報價）</span></div>`;
+    　·　台股指數來自證交所，其他來自 Yahoo（多為延遲報價）</span></div>`;
 }
 
 /* ── 法人／融資 ── */
@@ -2059,7 +2061,15 @@ async function loadMk(kind) {
   st.loading = true;
   renderMk(kind);
   try {
-    st.data = await mkFetch(`/market/${kind}` + (st.date ? `?date=${st.date}` : ''));
+    let date = st.date;
+    if (!date) {
+      const l = await fetch('data/latest.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : {}).catch(() => ({}));
+      date = l[kind];
+      if (!date) throw new Error('還沒有任何資料');
+    }
+    const r = await fetch(`data/${kind}/${date}.json`, { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status === 404 ? `${ymd(date)} 沒有資料（休市、尚未公布，或超過 90 天）` : 'HTTP ' + r.status);
+    st.data = await r.json();
     st.err = '';
   } catch (e) {
     st.data = null;
@@ -2147,7 +2157,7 @@ function instBody(part) {
         <button data-act="side" data-v="sell" aria-pressed="${st.side === 'sell'}">賣超</button>
       </div>
       <label class="chk"><input type="checkbox" data-act="etf" ${st.etf ? 'checked' : ''}>含 ETF</label>
-      <span class="note">前 30 名，單位：張</span>
+      <span class="note">前 30 名，單位：張。約 15:40 更新</span>
     </div>
     ${rankTable(rows, cols)}`;
 }
@@ -2184,7 +2194,7 @@ function marginBody(part) {
     <div class="mbar" style="margin-top:22px">
       <div class="seg small">${sides.map(([k, n]) => `<button data-act="side" data-v="${k}" aria-pressed="${st.side === k}">${n}</button>`).join('')}</div>
       <label class="chk"><input type="checkbox" data-act="etf" ${st.etf ? 'checked' : ''}>含 ETF</label>
-      <span class="note">前 30 名，單位：張。融資約 21:30 公布</span>
+      <span class="note">前 30 名，單位：張。融資約 21:30 公布，網頁約 22:00 更新</span>
     </div>
     ${rankTable(rows, cols)}`;
 }

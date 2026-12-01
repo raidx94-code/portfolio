@@ -650,7 +650,7 @@ const store = {
 const K = { hold:'pf.holdings', cfg:'pf.config', hist:'pf.history' };
 
 // 改版時記得改這個。頁尾會顯示，用來確認線上跑的是哪一版。
-const BUILD = 'v58';
+const BUILD = 'v59';
 
 let holdings = store.get(K.hold, []);
 /** 台灣習慣紅漲綠跌，其他地區反過來。存過設定的話以存的為準。 */
@@ -2357,6 +2357,10 @@ function renderDisp() {
   const md = v => v ? `${v.slice(4, 6)}/${v.slice(6)}` : '';
   const stock = x => `<span class="nm">${esc(x.name)}</span><span class="cd">${esc(x.code)}</span>${mine.has(x.code) ? '<span class="chip">持有</span>' : ''}`;
   const disp = (d.disposal || []).filter(x => !x.end || x.end >= today);
+  // 上市寫「連續3個營業日」、上櫃寫「連續三次」，意思相同，統一成「連續 N 日注意」
+  const cn = { 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+  const reason = r => String(r || '').replace(/^連續\s*([0-9０-９]+|[一二兩三四五六七八九十])\s*(?:個營業日|個交易日|次)$/,
+    (_, n) => `連續 ${cn[n] || Number(n.replace(/[０-９]/g, c => c.charCodeAt(0) - 0xFF10))} 日注意`);
   const mineHit = [...disp, ...(d.notice || [])].filter(x => mine.has(x.code));
   const alert = mineHit.length
     ? `<div class="errbar"><b>你的持股</b>${mineHit.map(x => esc(x.name) + '（' + esc(x.code) + '）').join('、')} 目前在處置或注意名單上。</div>` : '';
@@ -2367,7 +2371,7 @@ function renderDisp() {
         <td>${md(x.start)}–${md(x.end)}</td>
         <td style="color:${on ? 'var(--up-hi)' : 'var(--amber-hi)'}">${on ? '處置中' : '即將處置'}</td>
         <td class="hide" style="font-family:var(--sans)">${esc(x.level)}</td>
-        <td class="hide" style="font-family:var(--sans);color:var(--dim)">${esc(x.reason)}</td></tr>`;
+        <td class="hide" style="font-family:var(--sans);color:var(--dim)">${esc(reason(x.reason))}</td></tr>`;
     }).join('')}</tbody></table>` : '<div class="mempty">目前沒有處置中的股票</div>';
   const noticeTable = (d.notice || []).length ? `<table class="rank"><thead><tr><th>#</th><th>股票</th><th>累計次數</th><th class="hide">注意交易資訊</th></tr></thead><tbody>
     ${d.notice.map((x, i) => `<tr class="${mine.has(x.code) ? 'mine' : ''}"><td class="i">${i + 1}</td><td>${stock(x)}<span class="chip">${esc(x.market)}</span></td>

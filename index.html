@@ -652,7 +652,7 @@ const store = {
 const K = { hold:'pf.holdings', cfg:'pf.config', hist:'pf.history' };
 
 // 改版時記得改這個。頁尾會顯示，用來確認線上跑的是哪一版。
-const BUILD = 'v60';
+const BUILD = 'v61';
 
 let holdings = store.get(K.hold, []);
 /** 台灣習慣紅漲綠跌，其他地區反過來。存過設定的話以存的為準。 */
@@ -2639,7 +2639,8 @@ function renderPtt() {
     const barCol = t => t === 'bull' ? bullCol : t === 'bear' ? bearCol : t === 'mine' ? '#ca8a04' : 'var(--amber)';
     chatHtml = `<div style="font-size:13.5px">${esc(c.title)}　${(c.sources || [{ title: c.title, url: c.url }]).map(x =>
         `<a href="${esc(x.url)}" target="_blank" rel="noopener" style="color:var(--amber-hi);font-size:12px;margin-right:8px">${/盤中/.test(x.title) ? '盤中原文' : /盤後/.test(x.title) ? '盤後原文' : '原文'} ↗</a>`).join('')}</div>
-      <div class="mbar" style="margin:4px 0 0"><span class="note">已統計 ${nf0.format(c.total)} 則推文（推 ${c.push}　噓 ${c.boo}　→ ${c.arrow}）</span></div>
+      <div class="mbar" style="margin:4px 0 0"><span class="note">已統計 ${nf0.format(c.total)} 則推文（推 ${c.push}　噓 ${c.boo}　→ ${c.arrow}）${c.gaps
+        ? `　·　<span title="留言太多時 PTT 網頁版會省略中間一段；開始收錄後每 5 分鐘補抓，收錄前被省略的補不回來">⚠ 有 ${c.gaps} 段留言 PTT 網頁沒顯示、沒收錄到</span>` : ''}</span></div>
       <div class="mbar" style="margin:10px 0 0; justify-content:space-between">
         <span style="font-size:12.5px;color:${bullCol}">● 偏多頭 ${c.bull} 次（${bp.toFixed(0)}%）</span>
         <span style="font-size:12.5px;color:${bearCol}">● 偏空頭 ${c.bear} 次（${(100 - bp).toFixed(0)}%）</span>

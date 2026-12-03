@@ -381,6 +381,8 @@
   .cmts .t{font-weight:600} .cmts .t.p{color:var(--ivory)} .cmts .t.b{color:var(--up-hi)} .cmts .t.a{color:var(--dimmer)}
   .cmts .u{color:var(--amber-hi); font-family:var(--mono); font-size:11.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
   .cmts .w{color:var(--dimmer); font-family:var(--mono); font-size:11px; text-align:right}
+  .mgroup .mini{font:inherit; font-size:11.5px; padding:1px 8px; border-radius:var(--r-sm); border:1px solid var(--rule); background:var(--ink3); color:var(--ivory); cursor:pointer}
+  .mgroup .mini:hover{border-color:var(--amber)}
   @media (max-width:620px){ .cmts div{grid-template-columns:18px 1fr 36px} .cmts .u{display:none} }
   .stockbars .cd{color:var(--dimmer); font-family:var(--mono); font-size:11px; margin-left:5px}
   .stockbars .pn2{font-family:var(--mono); font-size:11px; text-align:right; white-space:nowrap}
@@ -650,7 +652,7 @@ const store = {
 const K = { hold:'pf.holdings', cfg:'pf.config', hist:'pf.history' };
 
 // 改版時記得改這個。頁尾會顯示，用來確認線上跑的是哪一版。
-const BUILD = 'v59';
+const BUILD = 'v60';
 
 let holdings = store.get(K.hold, []);
 /** 台灣習慣紅漲綠跌，其他地區反過來。存過設定的話以存的為準。 */
@@ -2066,7 +2068,7 @@ const mk = {
   fut: { data: null, err: '', date: '' },
   disp: { data: null, err: '' },
   cal: { data: null, err: '', mine: false, ex: true, conf: true },
-  ptt: { data: null, err: '', open: '', src: 'all' },
+  ptt: { data: null, err: '', open: '', src: 'all', all: false, det: {} },
 };
 let gTimer = null;
 const mkBase = () => (cfg.url || '').replace(/\/+$/, '');
@@ -2534,8 +2536,11 @@ function renderCal() {
 $('#view-ptt').addEventListener('click', e => {
   const sb = e.target.closest('[data-act=psrc]');
   if (sb) { if (mk.ptt.src !== sb.dataset.v) { mk.ptt.src = sb.dataset.v; mk.ptt.open = ''; loadPtt(); } return; }
+  if (e.target.closest('[data-act=pall]')) { mk.ptt.all = !mk.ptt.all; renderPtt(); return; }
   const r = e.target.closest('.b[data-k]'); if (!r) return;
-  mk.ptt.open = mk.ptt.open === r.dataset.k ? '' : r.dataset.k;
+  const k = r.dataset.k;
+  mk.ptt.open = mk.ptt.open === k ? '' : k;
+  if (mk.ptt.open && (!mk.ptt.det[k] || mk.ptt.det[k].err)) loadCmts(k);
   renderPtt();
 });
 
@@ -2556,17 +2561,35 @@ async function loadPtt() {
   if (!st.data) $('#view-ptt').innerHTML = '<div class="mempty">載入 PTT…</div>';
   try {
     // 名稱以報價來源給的為準（自訂名稱可能是縮寫），兩個都送
-    const fromQuotes = (lastD?.rows?.tw || []).map(r => (quotes?.tw?.[r.code]?.name || '').trim());
-    const names = [...new Set([...fromQuotes, ...holdings.filter(h => h.market !== 'us').map(h => (h.name || '').trim())])]
-      .filter(n => n.length >= 2 && !/^[A-Za-z]+$/.test(n));
-    st.data = await mkFetch('/market/ptt?src=' + st.src + (names.length ? '&w=' + encodeURIComponent(names.join(',')) : ''));
+    st.data = await mkFetch(pttQuery());
+    st.det = {};
     st.err = '';
   } catch (e) { st.err = e.message; }
   renderPtt();
 }
 
-/** 點開的留言清單（最新的在上面，最多 30 則） */
-function cmtList(list) {
+function pttQuery() {
+  const fromQuotes = (lastD?.rows?.tw || []).map(r => (quotes?.tw?.[r.code]?.name || '').trim());
+  const names = [...new Set([...fromQuotes, ...holdings.filter(h => h.market !== 'us').map(h => (h.name || '').trim())])]
+    .filter(n => n.length >= 2 && !/^[A-Za-z]+$/.test(n));
+  return '/market/ptt?src=' + mk.ptt.src + (names.length ? '&w=' + encodeURIComponent(names.join(',')) : '');
+}
+
+/** 點開一列時才去抓那一列的全部留言 */
+async function loadCmts(k) {
+  const st = mk.ptt;
+  st.det[k] = { loading: true };
+  try { const j = await mkFetch(pttQuery() + '&k=' + encodeURIComponent(k)); st.det[k] = { c: j.c }; }
+  catch (e) { st.det[k] = { err: e.message }; }
+  if (st.open === k) renderPtt();
+}
+
+/** 點開的留言清單（全部，最新的在上面） */
+function cmtList(k) {
+  const d = mk.ptt.det[k];
+  if (!d || d.loading) return '<div class="cmts">載入留言…</div>';
+  if (d.err) return `<div class="cmts">留言載入失敗：${esc(d.err)}</div>`;
+  const list = d.c;
   if (!list?.length) return '<div class="cmts">沒有留言</div>';
   const cls = t => t.startsWith('推') ? 'p' : t.startsWith('噓') ? 'b' : 'a';
   return `<div class="cmts">${list.map(([t, u, text, w]) =>
@@ -2577,17 +2600,21 @@ function cmtList(list) {
 function stockHeat(c, bullCol, bearCol) {
   const mine = myCodes();
   // 次數相同時持股排前面
-  const list = (c.stocks || []).slice().sort((a, b) => b.n - a.n || mine.has(b.code) - mine.has(a.code));
-  if (!list.length) return '';
-  const max = Math.max(1, ...list.map(x => x.n));
-  return `<div class="mgroup" style="margin-top:18px">📈 留言提到的股票　·　前 ${list.length} 名</div>
-    <div class="tbars stockbars">${list.map((x, i) => { const k = 's:' + x.code; return `<div class="b${mk.ptt.open === k ? ' open' : ''}" data-k="${esc(k)}">
+  const all = (c.stocks || []).slice().sort((a, b) => b.n - a.n || mine.has(b.code) - mine.has(a.code));
+  if (!all.length) return '';
+  // 預設前 20 名，排在後面的持股也一起顯示
+  const list = mk.ptt.all ? all : all.filter((x, i) => i < 20 || mine.has(x.code));
+  const max = Math.max(1, ...all.map(x => x.n));
+  const more = all.length > list.length || mk.ptt.all
+    ? `<button class="mini" data-act="pall" style="margin-left:8px">${mk.ptt.all ? '只看前 20 名' : `顯示全部 ${all.length} 檔`}</button>` : '';
+  return `<div class="mgroup" style="margin-top:18px">📈 留言提到的股票　·　共 ${all.length} 檔${more}</div>
+    <div class="tbars stockbars">${list.map(x => { const i = all.indexOf(x); const k = 's:' + x.code; return `<div class="b${mk.ptt.open === k ? ' open' : ''}" data-k="${esc(k)}">
       <span class="n" style="text-align:left">${i + 1}</span>
       <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.name)}<span class="cd">${esc(x.code)}</span>${mine.has(x.code) ? '<span class="chip">持有</span>' : ''}</span>
       <span class="track"><span class="fill" style="display:block;width:${(x.n / max * 100).toFixed(0)}%;background:var(--amber)"></span></span>
       <span class="n">${x.n} 次 ${mk.ptt.open === k ? '▴' : '▾'}</span>
       <span class="pn2"><span style="color:${bullCol}">多 ${x.bull}</span>　<span style="color:${bearCol}">空 ${x.bear}</span></span>
-    </div>${mk.ptt.open === k ? cmtList(x.c) : ''}`; }).join('')}</div>`;
+    </div>${mk.ptt.open === k ? cmtList(k) : ''}`; }).join('')}</div>`;
 }
 
 function renderPtt() {
@@ -2620,7 +2647,7 @@ function renderPtt() {
       <div class="sentbar"><span style="width:${bp.toFixed(1)}%;background:${bullCol}"></span><span style="width:${(100 - bp).toFixed(1)}%;background:${bearCol}"></span></div>
       <div class="tbars" style="margin-top:12px">${rows.map(r => { const k = 'g:' + r.label; return `<div class="b${st.open === k ? ' open' : ''}" data-k="${esc(k)}"><span class="tg ${r.type}">${tagName[r.type]}</span><span>${esc(r.label)}</span>
         <span class="track"><span class="fill" style="display:block;width:${(r.n / max * 100).toFixed(0)}%;background:${barCol(r.type)}"></span></span>
-        <span class="n">${r.n} 次 ${st.open === k ? '▴' : '▾'}</span></div>${st.open === k ? cmtList(r.c) : ''}`; }).join('')}</div>
+        <span class="n">${r.n} 次 ${st.open === k ? '▴' : '▾'}</span></div>${st.open === k ? cmtList(k) : ''}`; }).join('')}</div>
       ${stockHeat(c, bullCol, bearCol)}`;
   }
   box.innerHTML = `<div class="ptt-grid">
